@@ -334,12 +334,32 @@ public class RecipeParser {
         Matcher m = Pattern.compile("(?i)^P(?:(\\d+)D)?T?(?:(\\d+)H)?(?:(\\d+)M)?(?:(\\d+)S)?$").matcher(iso);
         if (!m.matches() || !iso.toUpperCase().startsWith("P")) return iso;
         int d = num(m.group(1)), h = num(m.group(2)), min = num(m.group(3));
+        // Sites emit PT308M / PT180M; carry minutes into hours.
+        h += min / 60; min %= 60; d += h / 24; h %= 24;
         StringBuilder b = new StringBuilder();
         if (d > 0) b.append(d).append(d == 1 ? " day " : " days ");
         if (h > 0) b.append(h).append(" hr ");
         if (min > 0) b.append(min).append(" min");
         String s = b.toString().trim();
         return s.isEmpty() ? iso : s;
+    }
+
+    /** 308 -> "5 hr 8 min", 180 -> "3 hr", 45 -> "45 min". */
+    public static String formatMinutes(int total) {
+        if (total <= 0) return "";
+        int h = total / 60, min = total % 60;
+        if (h == 0) return min + " min";
+        return min == 0 ? h + " hr" : h + " hr " + min + " min";
+    }
+
+    /** Normalize a stored/display time string: "308 min" -> "5 hr 8 min",
+     *  "1 hr 90 min" -> "2 hr 30 min". Non-matching text passes through. */
+    public static String normalizeTimeText(String s) {
+        if (s == null) return "";
+        s = s.trim();
+        Matcher m = Pattern.compile("^(?:(\\d+)\\s*(?:hr|hrs|hour|hours))?\\s*(?:(\\d+)\\s*(?:min|mins|minute|minutes))?$").matcher(s);
+        if (!m.matches() || (m.group(1) == null && m.group(2) == null)) return s;
+        return formatMinutes(num(m.group(1)) * 60 + num(m.group(2)));
     }
 
     static int num(String s) { try { return s == null ? 0 : Integer.parseInt(s); } catch (Exception e) { return 0; } }
@@ -380,13 +400,23 @@ public class RecipeParser {
     // (Love and Lemons et al. render "☐ ⅓ cup..." in the ingredient text
     // itself), bullets, dashes, asterisks. The UI draws its own checkbox /
     // step number, so any of these left in the text double up on screen.
+    // Whole symbol blocks, not single chars: the surviving Love and Lemons
+    // glyph (Dec 20 screenshot) was a variant outside the old explicit set
+    // (\u25A2/\u2751/icon-font private-use are the usual suspects).
     private static final Pattern LEADING_GLYPHS = Pattern.compile(
-        "^[\\s\\uFE0F\\u200B\\u00A0☐☑☒□■▪▫•·◦‣⁃✓✔✗✘\\-–—*+>»›|]+");
+        "^[\\s\\u00A0\\u200B-\\u200F\\uFEFF\\uFE0F"
+        + "\\u2010-\\u2015\\u2022\\u00B7\\u00BB\\u203A"
+        + "\\u2190-\\u2BFF"          // arrows, math ops, misc symbols, dingbats, geometric shapes
+        + "\\uE000-\\uF8FF"          // private use (icon fonts: FontAwesome square-o etc.)
+        + "\\-\\*\\+>\\|~]+");
 
     /** Clean one ingredient line: strip leading checkbox/bullet glyphs and
      *  normalize punctuation spacing ("1 garlic clove , minced"). */
     public static String cleanLine(String s) {
         s = clean(s);
+        // Double-encoded entities ("&amp;#9744;" -> "&#9744;") survive one
+        // decode pass; loop until stable, then glyph-strip below removes them.
+        for (int i = 0; i < 3 && s.contains("&#"); i++) s = decodeEntities(s).trim();
         if (s.isEmpty()) return s;
         // Preserve HowToSection headers ("— Bake —") added by the parser.
         if (s.startsWith("—") && s.endsWith("—") && s.length() > 2)

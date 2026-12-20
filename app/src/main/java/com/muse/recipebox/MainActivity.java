@@ -302,9 +302,9 @@ public class MainActivity extends Activity {
         String meta = r.metaLine();
         if (!meta.isEmpty()) pad.addView(text(meta, 15, ORANGE, true));
         String times = "";
-        if (!r.prepTime.isEmpty()) times += "Prep " + r.prepTime + "  ";
-        if (!r.cookTime.isEmpty()) times += "Cook " + r.cookTime + "  ";
-        if (!r.totalTime.isEmpty()) times += "Total " + r.totalTime;
+        if (!r.prepTime.isEmpty()) times += "Prep " + RecipeParser.normalizeTimeText(r.prepTime) + "  ";
+        if (!r.cookTime.isEmpty()) times += "Cook " + RecipeParser.normalizeTimeText(r.cookTime) + "  ";
+        if (!r.totalTime.isEmpty()) times += "Total " + RecipeParser.normalizeTimeText(r.totalTime);
         if (!times.isEmpty()) pad.addView(text(times.trim(), 15, INK));
         if (!r.category.isEmpty() || !r.cuisine.isEmpty())
             pad.addView(text((r.category + " " + r.cuisine).trim(), 14, MUTED));
@@ -353,7 +353,7 @@ public class MainActivity extends Activity {
         for (int i = 0; i < r.ingredients.size(); i++) {
             final int idx = i;
             final TextView t = text((checkedIng.contains(idx) ? "☑ " : "☐ ")
-                    + Scaler.scale(r.ingredients.get(i), scaleFactor), 16, INK);
+                    + Scaler.scale(RecipeParser.cleanLine(r.ingredients.get(i)), scaleFactor), 16, INK);
             t.setPadding(dp(4), dp(7), dp(4), dp(7));
             if (checkedIng.contains(idx)) t.setTextColor(MUTED);
             t.setOnClickListener(new View.OnClickListener() { public void onClick(View v) {
@@ -386,7 +386,7 @@ public class MainActivity extends Activity {
             if (s.startsWith("—")) {
                 pad.addView(text(s, 16, ORANGE, true));
             } else {
-                TextView t = text(step + ".  " + s, 16, INK);
+                TextView t = text(step + ".  " + RecipeParser.cleanStep(s), 16, INK);
                 t.setPadding(dp(4), dp(6), dp(4), dp(6));
                 pad.addView(t);
                 step++;

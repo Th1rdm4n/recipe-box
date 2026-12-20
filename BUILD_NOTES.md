@@ -1,6 +1,6 @@
 # Recipe Box — build notes
 
-v1.2.1 (versionCode 4), minSdk 26 / targetSdk 34, framework-only Java, programmatic views.
+v1.2.2 (versionCode 5), minSdk 26 / targetSdk 34, framework-only Java, programmatic views.
 Manual pipeline `./build.sh` (aapt → javac → d8 → zipalign → apksigner, debug key).
 No Gradle (Java networking blocked on this VM).
 Published: https://github.com/Th1rdm4n/recipe-box (public, MIT).
@@ -123,8 +123,19 @@ block every variant — link-only + open-original remains the fallback.
 - Scaler only scales a leading quantity; "juice of 1 lemon" won't scale.
 - Image hotlinking may fail on some CDNs → placeholder.
 
+## v1.2.2 (Dec 20 2026, from Matthew's screenshots)
+- Simply Recipes Classic Roast Beef parsed fully on-device (fetch resilience
+  confirmed). Love and Lemons chimichurri still showed double checkbox: the
+  saved glyph was a variant outside v1.2.1's explicit strip set. cleanLine
+  now strips whole symbol blocks (U+2190–U+2BFF, private-use U+E000–U+F8FF
+  icon fonts, zero-width) repeatedly, decodes double-encoded entities, and
+  runs at parse, on load, AND at render (MainActivity ingredient/step rows).
+- Times normalize: PT308M and stored "308 min" display "5 hr 8 min";
+  "180 min" -> "3 hr" (duration() carry + normalizeTimeText at display in
+  metaLine/card times, so already-saved cards fix themselves).
+
 ## Tests
-tests/TestParser.java — 34 desktop JVM checks (JSON-LD @graph fixture,
+tests/TestParser.java — 42 desktop JVM checks (JSON-LD @graph fixture,
 heuristic blog, microdata, link-only, scaler cases, URL extraction), all pass.
 tests/TestVideo.java — 25 checks (platform detection, 4 caption fixtures,
 oEmbed/og shapes), all pass. Live oEmbed verified from VM Dec 19 2026 for

@@ -83,6 +83,28 @@ public class TestParser {
         check("step glyph+number stripped", ch.instructions.get(0).startsWith("Whisk") && ch.instructions.get(1).equals("Stir in garlic, salt and parsley."), ch.instructions.toString());
         check("cleanLine direct", RecipeParser.cleanLine("  \u2611  2 cups flour , sifted ").equals("2 cups flour, sifted"),
                 RecipeParser.cleanLine("  \u2611  2 cups flour , sifted "));
+        // v1.2.2: glyph variants that survived v1.2.1 on-device (Dec 20
+        // screenshot: chimichurri still double-checkbox). Every variant,
+        // doubles, entities, private-use icon-font chars must strip.
+        String[] glyphs = {"\u2610","\u2611","\u25A1","\u25A2","\u2751","\u2B1C",
+            "\u2713","\u2714","\u2022","\u00B7","\u25AA","\u25AB","\u2013","\u2014",
+            "-","*","\uF096","\u200B\u2610","\u2610 \u2610","\u25A2\u25A2",
+            "&#9744;","&#x2610;","&amp;#9744;"};
+        boolean allStrip = true; String bad = "";
+        for (String g : glyphs) {
+            String out = RecipeParser.cleanLine(g + " \u2153 cup olive oil");
+            if (!out.equals("\u2153 cup olive oil")) { allStrip = false; bad = g + " -> " + out; }
+        }
+        check("all glyph variants stripped", allStrip, bad);
+        check("fraction kept", RecipeParser.cleanLine("\u00bd cup parsley").equals("\u00bd cup parsley"), "");
+        // Times: PT308M-style and stored "308 min" normalize to hr/min.
+        check("duration PT308M", RecipeParser.duration("PT308M").equals("5 hr 8 min"), RecipeParser.duration("PT308M"));
+        check("duration PT180M", RecipeParser.duration("PT180M").equals("3 hr"), RecipeParser.duration("PT180M"));
+        check("duration PT8M", RecipeParser.duration("PT8M").equals("8 min"), RecipeParser.duration("PT8M"));
+        check("normalize 308 min", RecipeParser.normalizeTimeText("308 min").equals("5 hr 8 min"), RecipeParser.normalizeTimeText("308 min"));
+        check("normalize 1hr90", RecipeParser.normalizeTimeText("1 hr 90 min").equals("2 hr 30 min"), RecipeParser.normalizeTimeText("1 hr 90 min"));
+        check("normalize passthrough", RecipeParser.normalizeTimeText("overnight").equals("overnight"), "");
+
         check("section header preserved", RecipeParser.cleanStep("\u2014 Bake \u2014").equals("\u2014 Bake \u2014"),
                 RecipeParser.cleanStep("\u2014 Bake \u2014"));
 

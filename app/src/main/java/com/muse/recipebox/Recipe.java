@@ -104,10 +104,10 @@ public class Recipe {
 
     public String metaLine() {
         StringBuilder b = new StringBuilder();
-        if (!totalTime.isEmpty()) b.append("Total ").append(totalTime);
+        if (!totalTime.isEmpty()) b.append("Total ").append(RecipeParser.normalizeTimeText(totalTime));
         else {
-            if (!prepTime.isEmpty()) b.append("Prep ").append(prepTime);
-            if (!cookTime.isEmpty()) { if (b.length() > 0) b.append(" · "); b.append("Cook ").append(cookTime); }
+            if (!prepTime.isEmpty()) b.append("Prep ").append(RecipeParser.normalizeTimeText(prepTime));
+            if (!cookTime.isEmpty()) { if (b.length() > 0) b.append(" · "); b.append("Cook ").append(RecipeParser.normalizeTimeText(cookTime)); }
         }
         if (!yieldText.isEmpty()) { if (b.length() > 0) b.append(" · "); b.append(yieldText); }
         if (!rating.isEmpty()) { if (b.length() > 0) b.append(" · "); b.append("★ ").append(rating); }
