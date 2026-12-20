@@ -4,6 +4,15 @@ An Android share-target recipe saver. Share a recipe link from Chrome, TikTok,
 YouTube, or Instagram → **Save to Recipe Box** → a clean recipe card in your
 library. No blog life stories, no ads, no popups.
 
+## Look
+
+Vintage cookbook UI (v1.3.0): Betty Crocker-style red cover header with
+white script title, cream pages, serif type (bundled Pacifico + Playfair
+Display, SIL OFL), binder-tab filters, table-of-contents library cards
+with dotted leaders, and printed-page recipe cards with red section rules.
+
+<!-- Screenshots: add library + recipe card screenshots here -->
+
 ## Features
 
 - **Share-target import** — registers as an Android share target

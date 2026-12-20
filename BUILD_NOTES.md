@@ -1,6 +1,6 @@
 # Recipe Box — build notes
 
-v1.2.2 (versionCode 5), minSdk 26 / targetSdk 34, framework-only Java, programmatic views.
+v1.3.0 (versionCode 6), minSdk 26 / targetSdk 34, framework-only Java, programmatic views.
 Manual pipeline `./build.sh` (aapt → javac → d8 → zipalign → apksigner, debug key).
 No Gradle (Java networking blocked on this VM).
 Published: https://github.com/Th1rdm4n/recipe-box (public, MIT).
@@ -145,3 +145,35 @@ normalizeUrl accept/reject, dedupe partition, get-response parsing, server
 error surfacing), all pass. No network in tests.
 Run: javac with org.json jar + Recipe/RecipeParser/Scaler (TestVideo adds
 VideoImport; TestFridge adds Fetcher/FridgeSheet), optional real HTML file arg.
+
+## v1.3.0 vintage cookbook redesign (Dec 20, 2026)
+Matthew asked for a vintage cookbook UI after a Betty Crocker's Cookbook
+photo (red cover, white script + bold COOKBOOK, photo grid). Pure visual
+redesign — share target, parser, video import, scaler, checklist, Fridge
+Sheet flows unchanged (all 25 click listeners + dialogs traced in code).
+- Palette: cover red #C1272D / dark red #8F1D22, cream page #FFF8E7 /
+  #FFFCF2, brown-black ink, gold #C99700 + tan accents.
+- Library header = red cover band: white script "Recipe Box" (Pacifico)
+  over letterspaced condensed "C O O K B O O K"; Fridge/Log as outlined
+  cream buttons. Detail header same band with script "Recipe Card".
+- Fonts bundled as assets (build.sh now passes -A assets): Pacifico
+  (script) + Playfair Display (display serif), both SIL OFL 1.1 with
+  license files in assets/fonts/. Framework serif body, sans-serif-
+  condensed buttons/section headers. Asset-load failure falls back to
+  framework cursive/serif.
+- Filter/sort/favorite/scaler chips = binder tabs (active red, inactive
+  tan index card, top corners rounded).
+- Library cards = table of contents: Playfair title, dotted leader to
+  total time in red, thumbnail in red cover-photo frame, cream page card
+  with tan border.
+- Recipe detail = printed cookbook page: bordered cream page, hero in red
+  frame, Playfair title over red+gold double rule, red letterspaced
+  INGREDIENTS/INSTRUCTIONS/NOTES headers with rules, italic source footer
+  ("— source · from the Recipe Box Cookbook —").
+- Buttons: red primary (Paste link, ADD TO SHOPPING LIST, PLAY VIDEO,
+  RETRY FETCH, TEST CONNECTION), cream outlined-red secondary (Manual
+  recipe, PLAN DINNER, Save notes, Open original, Share card, SAVE).
+  Dialogs get red accent theme (DialogTheme). Status/nav bars dark red.
+- Launcher icon: red cover, cream page with red spine + gold lines.
+- Tests: 100/100 desktop (TestParser 42, TestVideo 25, TestFridge 33).
+  No emulator on this VM — on-device visual check is Matthew's screenshot.

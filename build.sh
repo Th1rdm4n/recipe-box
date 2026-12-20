@@ -21,6 +21,7 @@ echo "== aapt: package resources + generate R.java =="
 "$BT/aapt" package -f \
     -M "$SRC/AndroidManifest.xml" \
     -S "$SRC/res" \
+    -A "$SRC/assets" \
     -I "$AJAR" \
     -J "$BUILD/gen" \
     -F "$BUILD/unsigned.apk"
