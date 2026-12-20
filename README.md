@@ -1,0 +1,57 @@
+# Recipe Box
+
+An Android share-target recipe saver. Share a recipe link from Chrome, TikTok,
+YouTube, or Instagram → **Save to Recipe Box** → a clean recipe card in your
+library. No blog life stories, no ads, no popups.
+
+## Features
+
+- **Share-target import** — registers as an Android share target
+  ("Save to Recipe Box") for text/plain; also paste-a-link and manual entry.
+- **Layered web parser** — schema.org Recipe JSON-LD first, then microdata,
+  then a heuristic heading/list scrape, then an honest link-only save.
+  The link is never lost.
+- **Video/social support** — TikTok and YouTube (incl. Shorts) via public
+  oEmbed; Instagram Reels/posts and Facebook video via Open Graph tags.
+  Caption/description text is mined for ingredients, steps, times, and yield.
+  Cards keep the thumbnail, author, platform badge, and a **PLAY VIDEO**
+  button that opens the original in its app.
+- **Recipe cards** — hero photo, prep/cook/total times, yield, rating,
+  ½×/1×/2×/3× ingredient scaler, tap-to-strike ingredient checklist,
+  numbered steps, notes, favorites, mark-cooked counter, share as text.
+- **Library** — search, All/Favorites/Recent filters, sorting, image cache.
+- Local-only storage (`recipes.json` in app files). No account, no cloud,
+  no AI API — summaries are extraction-based.
+
+## Honest limits
+
+- **No video transcription.** The app cannot hear audio; video recipes are
+  extracted from caption/description text only and flagged
+  "extracted from caption — double-check quantities". If the caption has no
+  recipe text, you get a video card with a play button, and you can add
+  ingredients/steps yourself via Edit.
+- Private or login-walled posts may yield link-only cards.
+- Paywalled / bot-blocked / JS-only recipe sites may fail to parse →
+  link-only card with the original one tap away.
+- Scaler scales leading quantities only ("juice of 1 lemon" won't scale).
+
+## Build
+
+Framework-only Java, programmatic views, no AndroidX, no Gradle.
+Manual pipeline: aapt → javac → d8 → zipalign → apksigner.
+
+```
+./build.sh
+```
+
+Requires JDK + Android SDK build-tools 34 / platform android-34, with
+`JAVA_HOME`/`ANDROID_HOME` set (the script sources
+`~/workspace/tools/android-env.sh` — adjust for your machine) and a debug
+keystore at `~/.android/debug.keystore`. minSdk 26, targetSdk 34.
+
+Desktop parser tests: `tests/TestParser.java` (22 checks) and
+`tests/TestVideo.java` (24 checks) run on a plain JVM with an org.json jar.
+
+## License
+
+MIT — see [LICENSE](LICENSE).
