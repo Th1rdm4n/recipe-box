@@ -202,3 +202,7 @@ have" message; tapping the 2 he wanted unchecked them, adding the rest.
 - Tests: 107/107 desktop (TestParser 42, TestVideo 25, TestFridge 40
   incl. 7 new selection/toggle checks). No emulator — new dialogs
   traced in code, on-device tap test is Matthew's.
+
+## v1.4.1 (Dec 20, 2026)
+Settings gains VIEW ON GITHUB (opens github.com/Th1rdm4n/recipe-box);
+version footer now reads the installed versionName instead of hardcoded.

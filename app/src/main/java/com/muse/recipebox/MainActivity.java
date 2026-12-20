@@ -1078,8 +1078,18 @@ public class MainActivity extends Activity {
             form.addView(log);
             form.addView(text("Send the log if a link won't parse or the Fridge "
                     + "connection misbehaves — it shows what each attempt did.", 14, MUTED));
+            Button github = outlineBtn("VIEW ON GITHUB");
+            github.setOnClickListener(new View.OnClickListener() { public void onClick(View v) {
+                openUrl("https://github.com/Th1rdm4n/recipe-box"); }});
+            form.addView(github);
+            form.addView(text("Source code and releases — github.com/Th1rdm4n/recipe-box", 14, MUTED));
             form.addView(rule(TAN, 1));
-            form.addView(text("Recipe Box v1.4.0 — share a recipe or video link "
+            String ver = "";
+            try {
+                ver = getPackageManager().getPackageInfo(getPackageName(), 0).versionName;
+            } catch (Exception ignored) {}
+            form.addView(text("Recipe Box" + (ver.isEmpty() ? "" : " v" + ver)
+                    + " — share a recipe or video link "
                     + "to Save to Recipe Box and it becomes a card in the cookbook.", 14, MUTED));
             ScrollView sv = new ScrollView(this); sv.addView(form);
             new AlertDialog.Builder(this, R.style.DialogTheme).setTitle("⚙ Settings").setView(sv)
