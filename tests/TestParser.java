@@ -62,6 +62,40 @@ public class TestParser {
                 "https://example.com/paywall");
         check("link-only fallback", none.parseNote.contains("Couldn't parse") && none.title.equals("Paywall Page"), none.parseNote);
 
+        // Heuristic page whose ingredient text carries its own checkbox
+        // glyphs (Love and Lemons chimichurri, on-device Dec 19 2026):
+        // UI adds its own checkbox, so scraped glyphs must be stripped.
+        String chimi = "<html><head><title>Chimichurri Sauce Recipe - Love and Lemons</title></head><body>"
+            + "<h2>Ingredients</h2><ul>"
+            + "<li>\u2610 \u2153 cup extra-virgin olive oil</li>"
+            + "<li>\u2610 2 tablespoons white wine vinegar</li>"
+            + "<li>\u2610 1 garlic clove , minced</li>"
+            + "<li>\u2022 \u00bd teaspoon sea salt</li>"
+            + "<li>- \u00bd cup chopped parsley</li></ul>"
+            + "<h2>Instructions</h2><ol>"
+            + "<li>\u2610 Whisk oil and vinegar together.</li>"
+            + "<li>2. Stir in garlic , salt and parsley.</li></ol>"
+            + "</body></html>";
+        Recipe ch = RecipeParser.parse(chimi, "https://www.loveandlemons.com/chimichurri/");
+        check("checkbox glyph stripped", ch.ingredients.get(0).equals("\u2153 cup extra-virgin olive oil"), ch.ingredients.toString());
+        check("bullet/dash glyphs stripped", ch.ingredients.get(3).startsWith("\u00bd teaspoon") && ch.ingredients.get(4).startsWith("\u00bd cup"), ch.ingredients.toString());
+        check("space-before-comma normalized", ch.ingredients.get(2).equals("1 garlic clove, minced"), ch.ingredients.get(2));
+        check("step glyph+number stripped", ch.instructions.get(0).startsWith("Whisk") && ch.instructions.get(1).equals("Stir in garlic, salt and parsley."), ch.instructions.toString());
+        check("cleanLine direct", RecipeParser.cleanLine("  \u2611  2 cups flour , sifted ").equals("2 cups flour, sifted"),
+                RecipeParser.cleanLine("  \u2611  2 cups flour , sifted "));
+        check("section header preserved", RecipeParser.cleanStep("\u2014 Bake \u2014").equals("\u2014 Bake \u2014"),
+                RecipeParser.cleanStep("\u2014 Bake \u2014"));
+
+        check("sharedTitle subject", RecipeParser.sharedTitle("Best Chili Recipe", "https://example.com/chili", "https://example.com/chili").equals("Best Chili Recipe"), "");
+        check("sharedTitle from text", RecipeParser.sharedTitle("", "Grandma's Soup\nhttps://example.com/soup", "https://example.com/soup").equals("Grandma's Soup"), "");
+        check("sharedTitle none", RecipeParser.sharedTitle("", "https://example.com/soup", "https://example.com/soup").isEmpty(), "");
+        check("dotdash variants", Fetcher.variantUrls("https://www.simplyrecipes.com/recipes/chili/").size() >= 4
+                && Fetcher.variantUrls("https://www.simplyrecipes.com/recipes/chili/").toString().contains("output=1")
+                && Fetcher.variantUrls("https://www.simplyrecipes.com/recipes/chili/").toString().contains("/amp"),
+                Fetcher.variantUrls("https://www.simplyrecipes.com/recipes/chili/").toString());
+        check("non-dotdash no variants", Fetcher.variantUrls("https://myblog.example.com/chili").isEmpty(), "");
+        check("blocked page unusable", !Fetcher.usable("<html>" + new String(new char[600]).replace('\0', 'x') + "Access Denied captcha</html>"), "");
+
         check("scaler mixed", Scaler.scale("1 1/2 cups flour", 2).equals("3 cups flour"), Scaler.scale("1 1/2 cups flour", 2));
         check("scaler frac", Scaler.scale("3/4 cup sugar", 2).equals("1 ½ cup sugar"), Scaler.scale("3/4 cup sugar", 2));
         check("scaler unicode", Scaler.scale("½ tsp salt", 0.5).equals("¼ tsp salt"), Scaler.scale("½ tsp salt", 0.5));

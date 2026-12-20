@@ -1,6 +1,6 @@
 # Recipe Box — build notes
 
-v1.2 (versionCode 3), minSdk 26 / targetSdk 34, framework-only Java, programmatic views.
+v1.2.1 (versionCode 4), minSdk 26 / targetSdk 34, framework-only Java, programmatic views.
 Manual pipeline `./build.sh` (aapt → javac → d8 → zipalign → apksigner, debug key).
 No Gradle (Java networking blocked on this VM).
 Published: https://github.com/Th1rdm4n/recipe-box (public, MIT).
@@ -79,8 +79,31 @@ same Apps Script web app the fridge tablet uses. No server changes.
 - Limits: one add call per ingredient, so a big recipe takes a few seconds
   (progress shown). Dedupe is exact-match only — "1 cup flour" vs
   "2 cups flour" both land. v1.2 connection NOT yet tested against the
-  live Sheet (v1.1 itself not yet on-device tested either); logic covered
+  live Sheet (v1.1 on-device verified by Matthew Dec 19 2026 — Love and Lemons chimichurri heuristic parse; v1.2 connection itself untested); logic covered
   by tests/TestFridge.java.
+
+## v1.2.1 — checkbox glyph cleanup
+Matthew's on-device screenshot (Dec 19 2026, Love and Lemons chimichurri)
+showed ingredients rendering "☐ ☐ ⅓ cup..." — the scraped text carried its
+own checkbox glyph and the UI adds another. RecipeParser.cleanLine/cleanStep
+now strip leading checkbox/bullet glyphs (☐ ☑ □ ▪ • - * etc.) and normalize
+punctuation spacing ("1 garlic clove , minced" -> "1 garlic clove, minced")
+across all parser layers, caption extraction, manual/edit entry, and on
+load from recipes.json (already-saved cards fix themselves). HowToSection
+headers ("— Bake —") are preserved. Fixture tests in TestParser/TestVideo.
+
+
+Fetch resilience (v1.2.1): recipe-page fetch sends fuller browser-like
+headers (Accept/Accept-Language/Referer/Sec-Fetch-*), retries desktop ->
+mobile -> Firefox UA, then AMP/print variants (?output=1, /amp,
+?outputType=amp, ?print=1) for Dotdash Meredith domains (Simply Recipes /
+Allrecipes / Serious Eats et al. — on-device Dec 19 2026 a SimplyRecipes
+link saved link-only, bot-blocked as predicted). Blocked/captcha pages are
+detected and not parsed as recipes. Link-only cards use the shared title
+(EXTRA_SUBJECT / shared text) instead of the bare domain, carry the HTTP
+status in the parse note, and get a RETRY FETCH button. Every attempt's
+HTTP status is logged for the export. Honest limit: some sites will still
+block every variant — link-only + open-original remains the fallback.
 
 ## Limits
 - Paywalled / bot-blocked / JS-only sites may fail to fetch or parse → link-only card.
@@ -101,9 +124,9 @@ same Apps Script web app the fridge tablet uses. No server changes.
 - Image hotlinking may fail on some CDNs → placeholder.
 
 ## Tests
-tests/TestParser.java — 22 desktop JVM checks (JSON-LD @graph fixture,
+tests/TestParser.java — 34 desktop JVM checks (JSON-LD @graph fixture,
 heuristic blog, microdata, link-only, scaler cases, URL extraction), all pass.
-tests/TestVideo.java — 24 checks (platform detection, 4 caption fixtures,
+tests/TestVideo.java — 25 checks (platform detection, 4 caption fixtures,
 oEmbed/og shapes), all pass. Live oEmbed verified from VM Dec 19 2026 for
 both YouTube and TikTok (public endpoints returned JSON).
 tests/TestFridge.java — 33 checks (URL building/encoding incl. fractions/&/+,

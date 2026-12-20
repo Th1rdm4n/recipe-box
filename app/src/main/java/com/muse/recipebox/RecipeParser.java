@@ -445,6 +445,38 @@ public class RecipeParser {
         } catch (Exception e) { return ""; }
     }
 
+    /**
+     * Best human title from a share: EXTRA_SUBJECT first, else first
+     * meaningful line of shared text with the URL removed. "" if none —
+     * so link-only cards aren't just the domain name when Chrome shared
+     * the page title along with the link.
+     */
+    public static String sharedTitle(String subject, String sharedText, String url) {
+        String t = clean(subject);
+        if (isMeaningfulTitle(t, url)) return trimTitle(t);
+        if (sharedText != null) {
+            String noUrl = sharedText.replace(url == null ? "" : url, " ")
+                    .replaceAll("https?://\\S+", " ");
+            for (String line : noUrl.split("\\n")) {
+                t = clean(line);
+                if (isMeaningfulTitle(t, url)) return trimTitle(t);
+            }
+        }
+        return "";
+    }
+
+    static boolean isMeaningfulTitle(String t, String url) {
+        if (t == null || t.length() < 4) return false;
+        String low = t.toLowerCase();
+        if (low.startsWith("check out") || low.startsWith("http")) return false;
+        String host = hostOf(url == null ? "" : url).toLowerCase();
+        return !low.equals(host) && !low.equals("www." + host);
+    }
+
+    static String trimTitle(String t) {
+        return t.length() > 120 ? t.substring(0, 117).trim() + "…" : t;
+    }
+
     public static String extractUrl(String text) {
         if (text == null) return "";
         Matcher m = Pattern.compile("https?://[^\\s<>\"']+").matcher(text);

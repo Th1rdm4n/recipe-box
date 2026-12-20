@@ -75,6 +75,15 @@ public class TestVideo {
             "", "");
         check("yt oembed card", r5.title.equals("Perfect Roast Potatoes") && r5.author.equals("Chef Channel"), r5.title);
 
+        // Caption 6: checkbox-glyph ingredient lines (scraped/copied lists)
+        String cap6 = "Chimichurri in 5 minutes\nIngredients:\n"
+            + "\u2610 1/3 cup olive oil\n\u2610 2 tbsp white wine vinegar\n\u2610 1 garlic clove , minced\n"
+            + "Whisk everything together and rest 10 minutes.";
+        Recipe r6 = VideoImport.build("https://www.tiktok.com/@chef/video/6", "TikTok", "", "", cap6);
+        check("cap6 checkbox stripped", r6.ingredients.size() == 3
+                && r6.ingredients.get(0).equals("1/3 cup olive oil")
+                && r6.ingredients.get(2).equals("1 garlic clove, minced"), r6.ingredients.toString());
+
         System.out.println(pass + " passed, " + fail + " failed");
         if (fail > 0) System.exit(1);
     }

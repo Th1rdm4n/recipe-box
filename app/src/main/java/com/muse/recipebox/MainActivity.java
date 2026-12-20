@@ -68,11 +68,12 @@ public class MainActivity extends Activity {
         if (i == null) return;
         String action = i.getAction();
         String text = null;
+        String subject = i.getStringExtra(Intent.EXTRA_SUBJECT);
         if (Intent.ACTION_SEND.equals(action)) text = i.getStringExtra(Intent.EXTRA_TEXT);
         else if (Intent.ACTION_VIEW.equals(action) && i.getData() != null) text = i.getData().toString();
         if (text == null) return;
         String url = RecipeParser.extractUrl(text);
-        if (!url.isEmpty()) importUrl(url, true, text);
+        if (!url.isEmpty()) importUrl(url, true, text, subject);
         else if (Intent.ACTION_SEND.equals(action) && text.trim().length() > 20) {
             // Shared plain text (e.g. copied recipe) -> manual card
             Recipe r = new Recipe();
@@ -88,6 +89,10 @@ public class MainActivity extends Activity {
     }
 
     void importUrl(final String url, final boolean openAfter, final String sharedText) {
+        importUrl(url, openAfter, sharedText, null);
+    }
+
+    void importUrl(final String url, final boolean openAfter, final String sharedText, final String sharedSubject) {
         final String platform = VideoImport.detectPlatform(url);
         final AlertDialog dlg = new AlertDialog.Builder(this)
                 .setTitle(platform.isEmpty() ? "Saving recipe…" : "Saving " + platform + " video…")
@@ -105,15 +110,24 @@ public class MainActivity extends Activity {
                 Fetcher.log("video import " + platform + " oembed=" + oembed.length()
                         + " og=" + ogHtml.length() + " shared=" + (sharedText == null ? 0 : sharedText.length()));
             } else {
-                String html = Fetcher.fetch(url);
+                String html = Fetcher.fetchRecipePage(url);
+                String sharedTitle = RecipeParser.sharedTitle(sharedSubject, sharedText, url);
                 if (html.isEmpty()) {
                     Recipe linkOnly = new Recipe();
-                    linkOnly.title = RecipeParser.hostOf(url);
-                    linkOnly.sourceUrl = url; linkOnly.sourceName = linkOnly.title;
-                    linkOnly.parseNote = "Couldn't fetch this page — link saved. Open the original to view.";
+                    linkOnly.sourceName = RecipeParser.hostOf(url);
+                    linkOnly.title = sharedTitle.isEmpty() ? linkOnly.sourceName : sharedTitle;
+                    linkOnly.sourceUrl = url;
+                    int st = Fetcher.lastStatus;
+                    linkOnly.parseNote = "Couldn't fetch this page"
+                        + (st > 0 ? " (HTTP " + st + (st == 403 || st == 401 || st == 429
+                            ? " — the site blocks automated fetching" : "") + ")" : "")
+                        + " — link saved. Tap RETRY FETCH to try again, or open the original.";
                     r = linkOnly;
                 } else {
                     r = RecipeParser.parse(html, url);
+                    if (!sharedTitle.isEmpty()
+                            && (r.title.isEmpty() || r.title.equalsIgnoreCase(r.sourceName)))
+                        r.title = sharedTitle;
                 }
             }
             Recipe before = null;
@@ -296,6 +310,14 @@ public class MainActivity extends Activity {
             pad.addView(text((r.category + " " + r.cuisine).trim(), 14, MUTED));
         if (!r.nutrition.isEmpty()) pad.addView(text(r.nutrition, 14, MUTED));
         if (!r.parseNote.isEmpty()) pad.addView(text("⚠ " + r.parseNote, 14, ORANGE));
+        if (r.platform.isEmpty() && !r.sourceUrl.isEmpty()
+                && r.ingredients.isEmpty() && r.instructions.isEmpty()) {
+            Button retry = bigBtn("↻  RETRY FETCH", ORANGE);
+            retry.setOnClickListener(new View.OnClickListener() { public void onClick(View v) {
+                importUrl(r.sourceUrl, true, r.title, r.title);
+            }});
+            pad.addView(retry);
+        }
         if (!r.platform.isEmpty() && !r.sourceUrl.isEmpty()) {
             Button play = bigBtn("▶  PLAY VIDEO on " + r.platform, ORANGE);
             play.setTextSize(18);

@@ -40,7 +40,11 @@ library. No blog life stories, no ads, no popups.
   ingredients/steps yourself via Edit.
 - Private or login-walled posts may yield link-only cards.
 - Paywalled / bot-blocked / JS-only recipe sites may fail to parse →
-  link-only card with the original one tap away.
+  link-only card with the original one tap away. Fetching retries with
+  browser-like headers, alternate user agents, and AMP/print variants for
+  Dotdash Meredith domains (Simply Recipes / Allrecipes / Serious Eats);
+  link-only cards keep the shared title, show the HTTP status, and offer
+  RETRY FETCH. Some sites will still block every attempt.
 - Scaler scales leading quantities only ("juice of 1 lemon" won't scale).
 - Fridge Sheet adds are one request per ingredient, so a big recipe takes a
   few seconds (progress is shown, partial failures are reported, and a retry
@@ -61,8 +65,8 @@ Requires JDK + Android SDK build-tools 34 / platform android-34, with
 `~/workspace/tools/android-env.sh` — adjust for your machine) and a debug
 keystore at `~/.android/debug.keystore`. minSdk 26, targetSdk 34.
 
-Desktop tests: `tests/TestParser.java` (22 checks), `tests/TestVideo.java`
-(24 checks), and `tests/TestFridge.java` (33 checks — Fridge Sheet URL
+Desktop tests: `tests/TestParser.java` (34 checks), `tests/TestVideo.java`
+(25 checks), and `tests/TestFridge.java` (33 checks — Fridge Sheet URL
 encoding, dedupe, response parsing) run on a plain JVM with an org.json jar.
 
 ## License
