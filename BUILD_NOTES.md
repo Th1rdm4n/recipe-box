@@ -227,3 +227,35 @@ checked-off items stayed visible in the Fridge viewer after refresh.
   clearChecked() desktop-tested. Tests: 112/112 (TestParser 42,
   TestVideo 25, TestFridge 45 incl. 5 new hide/clear checks).
   No emulator — dialogs traced in code, on-device tap test is Matthew's.
+
+## v1.4.3 (Dec 20, 2026) — backup / restore via file picker (Drive)
+Matthew asked for backup so saved data won't get lost. Framework-only SAF,
+no OAuth / Play Services / new permissions:
+- Settings (⚙) gains a BACKUP section: BACK UP TO DRIVE ->
+  ACTION_CREATE_DOCUMENT (application/json, suggested
+  recipe-box-backup-YYYYMMDD.json), hint "Pick your Google Drive folder";
+  RESTORE FROM BACKUP -> ACTION_OPEN_DOCUMENT. Drive is just a folder the
+  user picks; system grants one-file access. Picker cancel = toast,
+  nothing changed. Last-backup timestamp stored (prefs last_backup_at) and
+  shown in Settings, updated in place after a successful write.
+- Envelope (Backup.java, pure logic): {app:"recipe-box", version:1,
+  exportedAt, appVersion, data:{recipes:[full cards incl. notes/favorites/
+  cookedCount/lastCooked/tags], settings:{sort}}}. EXCLUDED: Fridge Sheet
+  URL + token — sanitizeSettings strips fridge_url/fridge_token and any
+  token/secret/password/fridge key on export AND import; UI says reconnect
+  the Fridge connection after restoring on a new phone.
+- Restore validates before touching the store (empty / corrupt JSON /
+  wrong app / newer format / missing data / damaged entry all rejected
+  with plain-language dialog, cookbook untouched, 25 MB cap). Then
+  MERGE vs REPLACE ALL dialog (counts + backup date); REPLACE ALL gets a
+  second confirm. Merge keeps existing cards exactly, adds non-duplicates
+  (dedupe by id, else sourceUrl+title normalized; duplicates inside the
+  backup collapse; id-less/duplicate ids re-minted). Library refreshes,
+  toast + log report added/skipped or replaced counts, real errors logged.
+- Store.replaceAll() persists merge/replace atomically via existing save().
+- Tests: tests/TestBackup.java 36 checks (round-trip all fields, secret
+  exclusion export+import, wrong-app/corrupt/empty/newer-version/missing
+  rejected, merge dedupe by id and url+title, existing-notes-win).
+  Suite total 148/148 (TestParser 42, TestVideo 25, TestFridge 45,
+  TestBackup 36). No emulator — SAF picker + dialogs traced in code,
+  on-device tap test is Matthew's.

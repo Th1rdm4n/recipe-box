@@ -77,6 +77,12 @@ public class Store {
         return null;
     }
 
+    /** Restore: swap in a whole new library (merge result or backup) and persist. */
+    public synchronized void replaceAll(List<Recipe> newRecipes) {
+        recipes = new ArrayList<Recipe>(newRecipes);
+        save();
+    }
+
     public synchronized void delete(String id) {
         Recipe r = byId(id);
         if (r != null) { recipes.remove(r); save(); }

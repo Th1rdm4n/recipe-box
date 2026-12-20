@@ -37,8 +37,17 @@ with dotted leaders, and printed-page recipe cards with red section rules.
   ½×/1×/2×/3× scale; items already on the shared list are skipped) and
   **PLAN DINNER** (pick Mon–Sun, confirms before overwriting an existing
   menu). URL/token live only in the phone's app preferences.
-- Local-only storage (`recipes.json` in app files). No account, no cloud,
-  no AI API — summaries are extraction-based.
+- **Backup / restore** (⚙ Settings → BACKUP) — **BACK UP TO DRIVE** writes
+  every card (notes, favorites, cooked counts, tags) to a versioned JSON
+  file via Android's file picker; pick your Google Drive folder and the
+  backup lives in Drive. **RESTORE FROM BACKUP** validates the file, then
+  offers MERGE (adds cards you don't have, keeps what's on the phone) or
+  REPLACE ALL. No OAuth or account needed — Drive is just a folder you
+  pick. The Fridge Sheet URL/token are never in the backup; reconnect that
+  in Settings after restoring on a new phone.
+- Local-only storage (`recipes.json` in app files). No account, no cloud
+  sync, no AI API — summaries are extraction-based. Backups happen when
+  you tap the button, not automatically.
 
 ## Honest limits
 
@@ -74,9 +83,11 @@ Requires JDK + Android SDK build-tools 34 / platform android-34, with
 `~/workspace/tools/android-env.sh` — adjust for your machine) and a debug
 keystore at `~/.android/debug.keystore`. minSdk 26, targetSdk 34.
 
-Desktop tests: `tests/TestParser.java` (34 checks), `tests/TestVideo.java`
-(25 checks), and `tests/TestFridge.java` (33 checks — Fridge Sheet URL
-encoding, dedupe, response parsing) run on a plain JVM with an org.json jar.
+Desktop tests run on a plain JVM with an org.json jar:
+`tests/TestParser.java` (42 checks), `tests/TestVideo.java` (25),
+`tests/TestFridge.java` (45 — Fridge Sheet URL encoding, dedupe, response
+parsing), and `tests/TestBackup.java` (36 — backup round-trip, secret
+exclusion, wrong-app/corrupt rejection, merge dedupe).
 
 ## License
 

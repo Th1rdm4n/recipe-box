@@ -29,8 +29,12 @@ import android.widget.LinearLayout;
 import android.widget.ScrollView;
 import android.widget.TextView;
 import android.widget.Toast;
+import java.io.ByteArrayOutputStream;
 import java.io.File;
 import java.io.FileOutputStream;
+import java.io.InputStream;
+import java.io.OutputStream;
+import org.json.JSONObject;
 import java.security.MessageDigest;
 import java.text.SimpleDateFormat;
 import java.util.ArrayList;
@@ -50,6 +54,8 @@ public class MainActivity extends Activity {
     // legacy names kept so flow code below reads the same; both now map to cover red
     static final int ORANGE = RED, AVOCADO = RED;
     boolean fridgeShowChecked = false; // Fridge viewer: done items hidden until asked
+    static final int REQ_BACKUP = 4101, REQ_RESTORE = 4102; // SAF picker request codes
+    TextView lastBackupView; // Settings "Last backup:" line, updated after a backup
     Typeface scriptFace, displayFace;
     Typeface script() {
         if (scriptFace == null) {
@@ -1075,6 +1081,28 @@ public class MainActivity extends Activity {
             form.addView(text(fridgeConfigured()
                     ? "Connected — the same shared Sheet as the fridge tablet."
                     : "Not connected. Optional; Recipe Box works fully without it.", 14, MUTED));
+            form.addView(rule(TAN, 1));
+            form.addView(text("BACKUP", 15, RED, true));
+            form.addView(text("Save every recipe card — notes, favorites, cooked counts "
+                    + "and tags included — to a backup file you keep. Pick your Google "
+                    + "Drive folder in the file picker and the backup lives in Drive, "
+                    + "ready to restore on a new phone. The Fridge Sheet connection "
+                    + "(URL + token) is NOT in the backup — reconnect it here after "
+                    + "restoring on a new phone.", 14, MUTED));
+            lastBackupView = text(lastBackupText(), 14, MUTED);
+            form.addView(lastBackupView);
+            Button backup = bigBtn("BACK UP TO DRIVE", ORANGE);
+            backup.setOnClickListener(new View.OnClickListener() { public void onClick(View v) {
+                startBackup(); }});
+            form.addView(backup);
+            Button restore = outlineBtn("RESTORE FROM BACKUP");
+            restore.setOnClickListener(new View.OnClickListener() { public void onClick(View v) {
+                startRestore(); }});
+            form.addView(restore);
+            form.addView(text("Restore asks first: MERGE adds backup cards you don't "
+                    + "have yet and keeps what's on this phone, REPLACE ALL swaps the "
+                    + "whole cookbook for the backup's.", 14, MUTED));
+            form.addView(rule(TAN, 1));
             Button log = outlineBtn("EXPORT LOG");
             log.setOnClickListener(new View.OnClickListener() { public void onClick(View v) { exportLog(); }});
             form.addView(log);
@@ -1099,6 +1127,197 @@ public class MainActivity extends Activity {
         } catch (Exception e) {
             Fetcher.log("settings dialog error: " + e);
             toast("Couldn't open settings: " + e.getMessage());
+        }
+    }
+
+    // ---------- Backup / restore (SAF file picker; Drive is just a folder) ----------
+    // No OAuth / Play Services: ACTION_CREATE_DOCUMENT / ACTION_OPEN_DOCUMENT
+    // let Matthew pick his Google Drive folder (or anywhere) himself, and the
+    // system grants one-file access. Envelope/validation/merge live in
+    // Backup.java (desktop-tested). Fridge URL + token never enter the file.
+    String lastBackupText() {
+        long t = fridgePrefs().getLong("last_backup_at", 0);
+        if (t <= 0) return "Last backup: never from this phone.";
+        return "Last backup: " + new SimpleDateFormat("MMM d, yyyy h:mm a", Locale.US)
+                .format(new Date(t)) + " (" + store.recipes.size() + " recipe(s) in the cookbook now).";
+    }
+
+    void startBackup() {
+        try {
+            Intent i = new Intent(Intent.ACTION_CREATE_DOCUMENT);
+            i.addCategory(Intent.CATEGORY_OPENABLE);
+            i.setType("application/json");
+            i.putExtra(Intent.EXTRA_TITLE, Backup.suggestedFileName(System.currentTimeMillis()));
+            startActivityForResult(i, REQ_BACKUP);
+        } catch (Exception e) {
+            Fetcher.log("backup picker error: " + e);
+            toast("Couldn't open the file picker: " + e.getMessage());
+        }
+    }
+
+    void startRestore() {
+        try {
+            Intent i = new Intent(Intent.ACTION_OPEN_DOCUMENT);
+            i.addCategory(Intent.CATEGORY_OPENABLE);
+            i.setType("*/*");
+            i.putExtra(Intent.EXTRA_MIME_TYPES,
+                    new String[]{"application/json", "text/plain", "application/octet-stream"});
+            startActivityForResult(i, REQ_RESTORE);
+        } catch (Exception e) {
+            Fetcher.log("restore picker error: " + e);
+            toast("Couldn't open the file picker: " + e.getMessage());
+        }
+    }
+
+    @Override protected void onActivityResult(int requestCode, int resultCode, Intent data) {
+        super.onActivityResult(requestCode, resultCode, data);
+        if (requestCode != REQ_BACKUP && requestCode != REQ_RESTORE) return;
+        Uri uri = (data == null) ? null : data.getData();
+        if (resultCode != RESULT_OK || uri == null) {
+            Fetcher.log((requestCode == REQ_BACKUP ? "backup" : "restore") + " picker cancelled");
+            toast("Cancelled — nothing changed.");
+            return;
+        }
+        if (requestCode == REQ_BACKUP) writeBackup(uri);
+        else readRestore(uri);
+    }
+
+    void writeBackup(final Uri uri) {
+        final List<Recipe> snapshot = new ArrayList<Recipe>(store.recipes);
+        final long now = System.currentTimeMillis();
+        String ver = "";
+        try { ver = getPackageManager().getPackageInfo(getPackageName(), 0).versionName; }
+        catch (Exception ignored) {}
+        final String appVer = ver;
+        new Thread(new Runnable() { public void run() {
+            try {
+                JSONObject settings = new JSONObject();
+                settings.put("sort", sort); // only non-secret setting; fridge keys excluded in Backup
+                String json = Backup.buildJson(snapshot, settings, now, appVer);
+                OutputStream out = getContentResolver().openOutputStream(uri, "wt");
+                if (out == null) throw new Exception("The picker didn't give a writable file.");
+                out.write(json.getBytes("UTF-8"));
+                out.flush();
+                out.close();
+                fridgePrefs().edit().putLong("last_backup_at", now).apply();
+                Fetcher.log("backup ok recipes=" + snapshot.size() + " bytes=" + json.length());
+                ui.post(new Runnable() { public void run() {
+                    if (isFinishing()) return;
+                    if (lastBackupView != null) lastBackupView.setText(lastBackupText());
+                    toast("✓ Backed up " + snapshot.size() + " recipe(s). "
+                            + "Fridge connection not included — reconnect after a restore on a new phone.");
+                }});
+            } catch (final Exception e) {
+                Fetcher.log("backup write error: " + e);
+                ui.post(new Runnable() { public void run() {
+                    if (!isFinishing()) resultDialog("Backup failed",
+                            "Couldn't write the backup file:\n\n" + e.getMessage()
+                            + "\n\nYour cookbook on this phone is untouched. Try again "
+                            + "and pick your Google Drive folder.");
+                }});
+            }
+        }}).start();
+    }
+
+    void readRestore(final Uri uri) {
+        new Thread(new Runnable() { public void run() {
+            try {
+                InputStream in = getContentResolver().openInputStream(uri);
+                if (in == null) throw new Exception("The picker didn't give a readable file.");
+                ByteArrayOutputStream buf = new ByteArrayOutputStream();
+                byte[] chunk = new byte[8192];
+                int n;
+                while ((n = in.read(chunk)) > 0) {
+                    buf.write(chunk, 0, n);
+                    if (buf.size() > 25 * 1024 * 1024)
+                        throw new Exception("That file is over 25 MB — too big to be a Recipe Box backup.");
+                }
+                in.close();
+                final Backup.Parsed parsed = Backup.parse(new String(buf.toByteArray(), "UTF-8"));
+                Fetcher.log("restore parsed recipes=" + parsed.recipes.size()
+                        + " exportedAt=" + parsed.exportedAt);
+                ui.post(new Runnable() { public void run() {
+                    if (!isFinishing()) restoreChoiceDialog(parsed);
+                }});
+            } catch (final Exception e) {
+                Fetcher.log("restore read error: " + e);
+                ui.post(new Runnable() { public void run() {
+                    if (!isFinishing()) resultDialog("Restore failed",
+                            e.getMessage() + "\n\nYour cookbook on this phone is untouched.");
+                }});
+            }
+        }}).start();
+    }
+
+    void restoreChoiceDialog(final Backup.Parsed parsed) {
+        try {
+            String when = parsed.exportedAt > 0
+                    ? " from " + new SimpleDateFormat("MMM d, yyyy h:mm a", Locale.US)
+                            .format(new Date(parsed.exportedAt)) : "";
+            new AlertDialog.Builder(this, R.style.DialogTheme)
+                    .setTitle("Restore backup?")
+                    .setMessage("This backup" + when + " holds " + parsed.recipes.size()
+                            + " recipe(s). This phone has " + store.recipes.size() + " now.\n\n"
+                            + "MERGE — add backup cards you don't already have; cards on "
+                            + "this phone (notes, favorites, cooked counts) stay as they are.\n\n"
+                            + "REPLACE ALL — swap the whole cookbook for the backup's "
+                            + parsed.recipes.size() + " card(s). Cards only on this phone are gone.\n\n"
+                            + "Either way the Fridge Sheet connection is not in the backup — "
+                            + "reconnect it in Settings if this is a new phone.")
+                    .setPositiveButton("MERGE", new DialogInterface.OnClickListener() {
+                        public void onClick(DialogInterface d, int w) { applyRestore(parsed, false); }})
+                    .setNeutralButton("REPLACE ALL", new DialogInterface.OnClickListener() {
+                        public void onClick(DialogInterface d, int w) { confirmReplace(parsed); }})
+                    .setNegativeButton("Cancel", null).show();
+        } catch (Exception e) {
+            Fetcher.log("restore dialog error: " + e);
+            toast("Couldn't open restore options: " + e.getMessage());
+        }
+    }
+
+    void confirmReplace(final Backup.Parsed parsed) {
+        try {
+            new AlertDialog.Builder(this, R.style.DialogTheme)
+                    .setTitle("Replace the whole cookbook?")
+                    .setMessage("All " + store.recipes.size() + " recipe(s) on this phone "
+                            + "will be replaced by the backup's " + parsed.recipes.size()
+                            + ". This can't be undone — MERGE is the safe option if "
+                            + "you're not sure.")
+                    .setPositiveButton("Replace all", new DialogInterface.OnClickListener() {
+                        public void onClick(DialogInterface d, int w) { applyRestore(parsed, true); }})
+                    .setNegativeButton("Keep mine", null).show();
+        } catch (Exception e) {
+            Fetcher.log("restore replace-confirm error: " + e);
+            toast("Couldn't open replace confirmation: " + e.getMessage());
+        }
+    }
+
+    void applyRestore(Backup.Parsed parsed, boolean replace) {
+        try {
+            String msg;
+            if (replace) {
+                store.replaceAll(parsed.recipes);
+                Fetcher.log("restore replace recipes=" + parsed.recipes.size());
+                msg = "✓ Cookbook replaced with " + parsed.recipes.size() + " recipe(s) from the backup.";
+            } else {
+                Backup.MergeResult res = Backup.merge(
+                        new ArrayList<Recipe>(store.recipes), parsed.recipes);
+                store.replaceAll(res.merged);
+                Fetcher.log("restore merge added=" + res.added + " skipped=" + res.skipped
+                        + " total=" + res.merged.size());
+                msg = "✓ Merged: added " + res.added + " recipe(s), skipped " + res.skipped
+                        + " already in your cookbook.";
+            }
+            // Non-secret settings only (Backup already stripped any fridge keys).
+            String s = parsed.settings.optString("sort", "");
+            if (s.equals("Recent") || s.equals("A-Z") || s.equals("Most cooked")) sort = s;
+            filter = "All"; query = "";
+            showLibrary(); // refresh behind any open Settings dialog
+            toast(msg + (fridgeConfigured() ? ""
+                    : " Fridge not connected — reconnect it in Settings when ready."));
+        } catch (Exception e) {
+            Fetcher.log("restore apply error: " + e);
+            resultDialog("Restore failed", "Couldn't apply that backup:\n\n" + e.getMessage());
         }
     }
 
