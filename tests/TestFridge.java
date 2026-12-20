@@ -122,6 +122,19 @@ public class TestFridge {
                 new String[][]{{"row", "3"}, {"done", "TRUE"}, {"item", "Mac & Cheese"}});
         check("url toggle", tg.contains("&action=toggle&row=3&done=TRUE&item=Mac+%26+Cheese"), tg);
 
+        // --- Fridge viewer: checked items hidden by default (v1.4.2) ---
+        check("done count", d.doneCount() == 1, "" + d.doneCount());
+        check("visible hides done", d.visibleShopping(false).size() == 1
+                && d.visibleShopping(false).get(0).title.equals("Milk"), "");
+        check("visible shows done on ask", d.visibleShopping(true).size() == 2, "");
+        String cl = FridgeSheet.buildUrl(base, "t", "clear", null);
+        check("url clear", cl.endsWith("&action=clear"), cl);
+        FridgeSheet.Data allDone = FridgeSheet.parseData(FridgeSheet.parseResponse(
+                "{\"ok\":true,\"shopping\":[{\"row\":2,\"item\":\"Eggs\",\"done\":true,\"by\":\"\"}],\"dinner\":[]}", 200));
+        check("all done hidden", allDone.uncheckedCount() == 0 && allDone.doneCount() == 1
+                && allDone.visibleShopping(false).isEmpty()
+                && allDone.visibleShopping(true).size() == 1, "");
+
         System.out.println(pass + " passed, " + fail + " failed");
         if (fail > 0) System.exit(1);
     }

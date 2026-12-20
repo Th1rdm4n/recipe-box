@@ -67,6 +67,21 @@ public class FridgeSheet {
             return n;
         }
 
+        public int doneCount() {
+            int n = 0;
+            for (Item it : shopping) if (it.done) n++;
+            return n;
+        }
+
+        /** Items the Fridge viewer shows: checked-off items stay hidden
+         *  unless showChecked (Matthew, Dec 20 2026: checking an item off
+         *  and refreshing should make it go away). Order preserved. */
+        public List<Item> visibleShopping(boolean showChecked) {
+            List<Item> out = new ArrayList<Item>();
+            for (Item it : shopping) if (showChecked || !it.done) out.add(it);
+            return out;
+        }
+
         public int dinnerDaysSet() {
             int n = 0;
             for (String m : dinner) if (!m.trim().isEmpty()) n++;
@@ -217,6 +232,15 @@ public class FridgeSheet {
                 {"done", done ? "TRUE" : "FALSE"}, {"item", item == null ? "" : item}});
     }
 
+    /** Delete every checked-off row from the Sheet (Code.gs action=clear,
+     *  already in his live deployment — no redeploy needed). Returns how
+     *  many rows the server removed. Unchecked rows are rewritten in
+     *  place server-side, so their row numbers change: reload after. */
+    public static int clearChecked(String base, String token) throws Exception {
+        JSONObject j = call(base, token, "clear", null);
+        return j.optInt("removed", 0);
+    }
+
     /**
      * Exactly the checked entries, in order. Selection state lives in one
      * boolean[] the dialog rows toggle directly; this is the single place
@@ -249,7 +273,7 @@ public class FridgeSheet {
             String current = url;
             for (int hop = 0; hop < 6; hop++) {
                 c = (HttpURLConnection) new URL(current).openConnection();
-                c.setRequestProperty("User-Agent", "RecipeBox/1.4 (Android)");
+                c.setRequestProperty("User-Agent", "RecipeBox/1.4.2 (Android)");
                 c.setRequestProperty("Accept", "application/json");
                 c.setRequestProperty("Accept-Encoding", "gzip");
                 c.setConnectTimeout(12000);

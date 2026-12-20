@@ -8,6 +8,7 @@ import android.content.SharedPreferences;
 import android.graphics.Bitmap;
 import android.graphics.BitmapFactory;
 import android.graphics.Color;
+import android.graphics.Paint;
 import android.graphics.Typeface;
 import android.graphics.drawable.GradientDrawable;
 import android.net.Uri;
@@ -48,6 +49,7 @@ public class MainActivity extends Activity {
             TAN = 0xFFD9B36A, TANLIGHT = 0xFFF3E5C8, CARD = 0xFFFFFCF2, MUTED = 0xFF7A6A58;
     // legacy names kept so flow code below reads the same; both now map to cover red
     static final int ORANGE = RED, AVOCADO = RED;
+    boolean fridgeShowChecked = false; // Fridge viewer: done items hidden until asked
     Typeface scriptFace, displayFace;
     Typeface script() {
         if (scriptFace == null) {
@@ -1114,6 +1116,7 @@ public class MainActivity extends Activity {
             notConfiguredDialog("Viewing the dinner menu and shopping list");
             return;
         }
+        fridgeShowChecked = false; // every open starts with checked items hidden
         LinearLayout form = col();
         form.setPadding(dp(16), dp(8), dp(16), dp(8));
         final LinearLayout body = col();
@@ -1167,29 +1170,97 @@ public class MainActivity extends Activity {
         body.addView(section("SHOPPING LIST"));
         if (data.shopping.isEmpty()) {
             body.addView(text("The list is empty.", 15, MUTED));
+            return;
+        }
+        final int done = data.doneCount();
+        if (data.uncheckedCount() == 0 && !fridgeShowChecked) {
+            body.addView(text("All " + done + " item(s) checked off. 🎉", 15, MUTED));
         } else {
             body.addView(text(data.uncheckedCount() + " still to buy · tap an item "
                     + "to check it off or put it back.", 14, MUTED));
-            for (final FridgeSheet.Item it : data.shopping) {
-                final TextView rowV = new TextView(this);
-                rowV.setTextSize(16);
-                rowV.setTypeface(serif(false));
-                rowV.setPadding(dp(10), dp(9), dp(10), dp(9));
-                LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(-1, -2);
-                lp.setMargins(0, dp(3), 0, dp(3));
-                rowV.setLayoutParams(lp);
-                // Shopping semantics: ☐ = still to buy, ☑ = done (muted).
-                rowV.setText((it.done ? "☑  " : "☐  ") + it.title
-                        + (it.by.isEmpty() ? "" : "  · " + it.by));
-                rowV.setTextColor(it.done ? MUTED : INK);
-                rowV.setBackground(roundStroke(it.done ? PAGE : TANLIGHT, 4,
-                        it.done ? TAN : GOLD, 1));
-                rowV.setOnClickListener(new View.OnClickListener() { public void onClick(View v) {
-                    toggleFridgeItem(body, it);
-                }});
-                body.addView(rowV);
-            }
         }
+        // Checked-off items hidden by default (Dec 20 2026: checking off +
+        // refresh must make them go away); SHOW CHECKED reveals struck-through.
+        for (final FridgeSheet.Item it : data.visibleShopping(fridgeShowChecked)) {
+            final TextView rowV = new TextView(this);
+            rowV.setTextSize(16);
+            rowV.setTypeface(serif(false));
+            rowV.setPadding(dp(10), dp(9), dp(10), dp(9));
+            LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(-1, -2);
+            lp.setMargins(0, dp(3), 0, dp(3));
+            rowV.setLayoutParams(lp);
+            // Shopping semantics: ☐ = still to buy, ☑ = done (muted, struck).
+            rowV.setText((it.done ? "☑  " : "☐  ") + it.title
+                    + (it.by.isEmpty() ? "" : "  · " + it.by));
+            rowV.setTextColor(it.done ? MUTED : INK);
+            if (it.done) rowV.setPaintFlags(rowV.getPaintFlags() | Paint.STRIKE_THRU_TEXT_FLAG);
+            rowV.setBackground(roundStroke(it.done ? PAGE : TANLIGHT, 4,
+                    it.done ? TAN : GOLD, 1));
+            rowV.setOnClickListener(new View.OnClickListener() { public void onClick(View v) {
+                toggleFridgeItem(body, it);
+            }});
+            body.addView(rowV);
+        }
+        if (done > 0) {
+            Button showBtn = outlineBtn(fridgeShowChecked
+                    ? "HIDE CHECKED (" + done + ")"
+                    : done + " checked off — tap to show");
+            showBtn.setOnClickListener(new View.OnClickListener() { public void onClick(View v) {
+                try {
+                    fridgeShowChecked = !fridgeShowChecked;
+                    renderFridgeView(body, data); // local re-render, no refetch
+                } catch (Exception e) {
+                    Fetcher.log("fridge show-checked error: " + e);
+                    toast("Couldn't toggle checked items: " + e.getMessage());
+                }
+            }});
+            body.addView(showBtn);
+            Button clearBtn = outlineBtn("CLEAR CHECKED (" + done + ")");
+            clearBtn.setOnClickListener(new View.OnClickListener() { public void onClick(View v) {
+                confirmClearChecked(body, done);
+            }});
+            body.addView(clearBtn);
+            body.addView(text("Clear checked deletes those rows from the shared "
+                    + "Sheet for everyone (fridge + Kelly see them gone too).", 13, MUTED));
+        }
+    }
+
+    void confirmClearChecked(final LinearLayout body, final int done) {
+        try {
+            new AlertDialog.Builder(this, R.style.DialogTheme)
+                    .setTitle("Clear checked items?")
+                    .setMessage("Delete " + done + " checked-off item(s) from the "
+                            + "shared shopping list? This removes them from the "
+                            + "Sheet itself — the fridge and Kelly will see them gone.")
+                    .setPositiveButton("Clear checked", new DialogInterface.OnClickListener() {
+                        public void onClick(DialogInterface d, int w) { clearChecked(body); }
+                    })
+                    .setNegativeButton("Keep them", null).show();
+        } catch (Exception e) {
+            Fetcher.log("fridge clear confirm error: " + e);
+            toast("Couldn't open clear confirmation: " + e.getMessage());
+        }
+    }
+
+    void clearChecked(final LinearLayout body) {
+        final String url = fridgeUrl(), token = fridgeToken();
+        new Thread(new Runnable() { public void run() {
+            try {
+                final int removed = FridgeSheet.clearChecked(url, token);
+                Fetcher.log("fridge clear removed=" + removed);
+                ui.post(new Runnable() { public void run() {
+                    if (isFinishing()) return;
+                    toast("Cleared " + removed + " checked item(s) from the list");
+                    loadFridgeView(body); // row numbers changed server-side
+                }});
+            } catch (final Exception e) {
+                ui.post(new Runnable() { public void run() {
+                    if (isFinishing()) return;
+                    toast("Couldn't clear checked items: " + e.getMessage());
+                    loadFridgeView(body);
+                }});
+            }
+        }}).start();
     }
 
     void toggleFridgeItem(final LinearLayout body, final FridgeSheet.Item it) {

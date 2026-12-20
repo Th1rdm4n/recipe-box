@@ -206,3 +206,24 @@ have" message; tapping the 2 he wanted unchecked them, adding the rest.
 ## v1.4.1 (Dec 20, 2026)
 Settings gains VIEW ON GITHUB (opens github.com/Th1rdm4n/recipe-box);
 version footer now reads the installed versionName instead of hardcoded.
+
+## v1.4.2 (Dec 20, 2026, from Matthew's live log)
+Live log 1:04-1:06 AM confirmed v1.4.1: Fridge viewer (shopping=6
+dinnerDays=2), toggles done=true, picker checked=2 of 8 -> added=2
+exact, re-add selected=4 added=2 skipped=2 (dedupe works). Only issue:
+checked-off items stayed visible in the Fridge viewer after refresh.
+- Fridge viewer hides done items by default; "N checked off — tap to
+  show" reveals them struck-through/muted (HIDE CHECKED to re-hide,
+  local re-render, no refetch). Every viewer open resets to hidden;
+  checking an item off reloads and it disappears. All-done state:
+  "All N item(s) checked off."
+- CLEAR CHECKED (N) button with confirm dialog: deletes checked rows
+  from the shared Sheet via Code.gs action=clear — already present in
+  his live deployment, NO redeploy needed. Server rewrites unchecked
+  rows in place (row numbers change), so viewer reloads after; log
+  "fridge clear removed=N", toast reports count. Confirm text warns
+  fridge/Kelly see them gone too.
+- FridgeSheet.Data.doneCount()/visibleShopping(showChecked) +
+  clearChecked() desktop-tested. Tests: 112/112 (TestParser 42,
+  TestVideo 25, TestFridge 45 incl. 5 new hide/clear checks).
+  No emulator — dialogs traced in code, on-device tap test is Matthew's.
