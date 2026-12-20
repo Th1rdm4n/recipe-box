@@ -675,33 +675,99 @@ public class MainActivity extends Activity {
     }
 
     void addToShoppingDialog(final Recipe r) {
+        try { addToShoppingDialogInner(r); }
+        catch (Exception e) {
+            Fetcher.log("shopping dialog error: " + e);
+            toast("Couldn't open shopping list picker: " + e.getMessage());
+        }
+    }
+
+    void addToShoppingDialogInner(final Recipe r) {
         if (!fridgeConfigured()) { notConfiguredDialog("Adding ingredients to the shopping list"); return; }
         final List<String> scaled = new ArrayList<String>();
         for (String ing : r.ingredients) {
-            String s = Scaler.scale(ing, scaleFactor).trim();
-            if (!s.isEmpty()) scaled.add(s);
+            String t = Scaler.scale(RecipeParser.cleanLine(ing), scaleFactor).trim();
+            if (!t.isEmpty()) scaled.add(t);
         }
         if (scaled.isEmpty()) { toast("No ingredients on this card"); return; }
-        final CharSequence[] items = scaled.toArray(new CharSequence[0]);
+        // Selection state: one boolean[]; every row renders straight from it
+        // and tapping a row flips it and re-renders that row + the count.
+        // Default all checked, shown checked, with the count in the button.
+        // (v1.3.0 used AlertDialog multi-choice with small stock checkboxes
+        // and an "uncheck what you have" message; Matthew tapped the 2 he
+        // wanted, unchecking them, and the other 6 were added.)
         final boolean[] checked = new boolean[scaled.size()];
         for (int i = 0; i < checked.length; i++) checked[i] = true;
+
+        LinearLayout form = col();
+        form.setPadding(dp(16), dp(8), dp(16), dp(8));
+        form.addView(text("Everything starts checked. Tap an ingredient to uncheck "
+                + "what you already have — only checked items are added. Items "
+                + "already on the fridge list are skipped automatically.", 15, INK));
+        final TextView count = text("", 15, RED, true);
+        form.addView(count);
+        LinearLayout selRow = row();
+        Button all = chip("Select all", false);
+        Button none = chip("Select none", false);
+        selRow.addView(all); selRow.addView(none);
+        form.addView(selRow);
+
+        final List<TextView> rows = new ArrayList<TextView>();
+        for (int i = 0; i < scaled.size(); i++) {
+            final int idx = i;
+            final TextView rowV = new TextView(this);
+            rowV.setTextSize(16);
+            rowV.setTypeface(serif(false));
+            rowV.setPadding(dp(10), dp(10), dp(10), dp(10));
+            LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(-1, -2);
+            lp.setMargins(0, dp(3), 0, dp(3));
+            rowV.setLayoutParams(lp);
+            rowV.setOnClickListener(new View.OnClickListener() { public void onClick(View v) {
+                checked[idx] = !checked[idx];
+                renderShopRow(rowV, scaled.get(idx), checked[idx]);
+                count.setText(shopCountText(checked, scaled.size()));
+            }});
+            rows.add(rowV);
+            form.addView(rowV);
+            renderShopRow(rowV, scaled.get(i), true);
+        }
+        count.setText(shopCountText(checked, scaled.size()));
+        all.setOnClickListener(new View.OnClickListener() { public void onClick(View v) {
+            for (int i = 0; i < checked.length; i++) {
+                checked[i] = true; renderShopRow(rows.get(i), scaled.get(i), true);
+            }
+            count.setText(shopCountText(checked, scaled.size()));
+        }});
+        none.setOnClickListener(new View.OnClickListener() { public void onClick(View v) {
+            for (int i = 0; i < checked.length; i++) {
+                checked[i] = false; renderShopRow(rows.get(i), scaled.get(i), false);
+            }
+            count.setText(shopCountText(checked, scaled.size()));
+        }});
+
+        ScrollView sv = new ScrollView(this); sv.addView(form);
         new AlertDialog.Builder(this, R.style.DialogTheme)
                 .setTitle("Add to shopping list" + (scaleFactor == 1.0 ? "" : " (" + scaleLabel() + ")"))
-                .setMessage("Uncheck anything you already have. Items already on the "
-                        + "fridge list are skipped automatically.")
-                .setMultiChoiceItems(items, checked, new DialogInterface.OnMultiChoiceClickListener() {
-                    public void onClick(DialogInterface d, int which, boolean isChecked) {
-                        checked[which] = isChecked;
-                    }})
-                .setPositiveButton("Add selected", new DialogInterface.OnClickListener() {
+                .setView(sv)
+                .setPositiveButton("Add checked", new DialogInterface.OnClickListener() {
                     public void onClick(DialogInterface d, int w) {
-                        List<String> selected = new ArrayList<String>();
-                        for (int i = 0; i < scaled.size(); i++)
-                            if (checked[i]) selected.add(scaled.get(i));
-                        if (selected.isEmpty()) toast("Nothing selected — nothing added");
+                        List<String> selected = FridgeSheet.selectedItems(scaled, checked);
+                        Fetcher.log("fridge add picker checked=" + selected.size()
+                                + " of " + scaled.size());
+                        if (selected.isEmpty()) toast("Nothing checked — nothing added");
                         else runAddToShopping(selected);
                     }})
                 .setNegativeButton("Cancel", null).show();
+    }
+
+    void renderShopRow(TextView rowV, String item, boolean on) {
+        rowV.setText((on ? "☑  " : "☐  ") + item);
+        rowV.setTextColor(on ? INK : MUTED);
+        rowV.setBackground(roundStroke(on ? TANLIGHT : PAGE, 4, on ? GOLD : TAN, 1));
+    }
+
+    String shopCountText(boolean[] checked, int total) {
+        return FridgeSheet.countChecked(checked) + " of " + total + " checked";
     }
 
     void runAddToShopping(final List<String> selected) {
@@ -960,14 +1026,14 @@ public class MainActivity extends Activity {
         titles.addView(sub);
         h.addView(titles, weight());
         if (library) {
-            LinearLayout btns = col();
             Button fridge = headerBtn("Fridge");
-            fridge.setOnClickListener(new View.OnClickListener() { public void onClick(View v) { fridgeSettingsDialog(); }});
-            btns.addView(fridge);
-            Button log = headerBtn("Log");
-            log.setOnClickListener(new View.OnClickListener() { public void onClick(View v) { exportLog(); }});
-            btns.addView(log);
-            h.addView(btns);
+            fridge.setOnClickListener(new View.OnClickListener() { public void onClick(View v) { fridgeViewerDialog(); }});
+            h.addView(fridge);
+            Button gear = headerBtn("⚙");
+            gear.setTextSize(22);
+            gear.setContentDescription("Settings");
+            gear.setOnClickListener(new View.OnClickListener() { public void onClick(View v) { settingsDialog(); }});
+            h.addView(gear);
         }
         return h;
     }
@@ -993,6 +1059,147 @@ public class MainActivity extends Activity {
         lp.setMargins(0, dp(2), 0, dp(2));
         v.setLayoutParams(lp);
         return v;
+    }
+
+    // ---------- Settings (gear, top-right of library) ----------
+    void settingsDialog() {
+        try {
+            LinearLayout form = col();
+            form.setPadding(dp(16), dp(8), dp(16), dp(8));
+            Button conn = bigBtn("FRIDGE SHEET CONNECTION", ORANGE);
+            conn.setOnClickListener(new View.OnClickListener() { public void onClick(View v) {
+                fridgeSettingsDialog(); }});
+            form.addView(conn);
+            form.addView(text(fridgeConfigured()
+                    ? "Connected — the same shared Sheet as the fridge tablet."
+                    : "Not connected. Optional; Recipe Box works fully without it.", 14, MUTED));
+            Button log = outlineBtn("EXPORT LOG");
+            log.setOnClickListener(new View.OnClickListener() { public void onClick(View v) { exportLog(); }});
+            form.addView(log);
+            form.addView(text("Send the log if a link won't parse or the Fridge "
+                    + "connection misbehaves — it shows what each attempt did.", 14, MUTED));
+            form.addView(rule(TAN, 1));
+            form.addView(text("Recipe Box v1.4.0 — share a recipe or video link "
+                    + "to Save to Recipe Box and it becomes a card in the cookbook.", 14, MUTED));
+            ScrollView sv = new ScrollView(this); sv.addView(form);
+            new AlertDialog.Builder(this, R.style.DialogTheme).setTitle("⚙ Settings").setView(sv)
+                    .setNegativeButton("Close", null).show();
+        } catch (Exception e) {
+            Fetcher.log("settings dialog error: " + e);
+            toast("Couldn't open settings: " + e.getMessage());
+        }
+    }
+
+    // ---------- Fridge viewer (dinner menu + shopping list) ----------
+    void fridgeViewerDialog() {
+        try { fridgeViewerInner(); }
+        catch (Exception e) {
+            Fetcher.log("fridge viewer error: " + e);
+            toast("Couldn't open Fridge view: " + e.getMessage());
+        }
+    }
+
+    void fridgeViewerInner() {
+        if (!fridgeConfigured()) {
+            notConfiguredDialog("Viewing the dinner menu and shopping list");
+            return;
+        }
+        LinearLayout form = col();
+        form.setPadding(dp(16), dp(8), dp(16), dp(8));
+        final LinearLayout body = col();
+        form.addView(body);
+        Button refresh = outlineBtn("↻  REFRESH");
+        form.addView(refresh);
+        ScrollView sv = new ScrollView(this); sv.addView(form);
+        new AlertDialog.Builder(this, R.style.DialogTheme).setTitle("Fridge").setView(sv)
+                .setNegativeButton("Close", null).show();
+        refresh.setOnClickListener(new View.OnClickListener() { public void onClick(View v) {
+            loadFridgeView(body);
+        }});
+        loadFridgeView(body);
+    }
+
+    void loadFridgeView(final LinearLayout body) {
+        body.removeAllViews();
+        body.addView(text("Loading from the shared Sheet…", 15, MUTED));
+        final String url = fridgeUrl(), token = fridgeToken();
+        new Thread(new Runnable() { public void run() {
+            try {
+                final FridgeSheet.Data data = FridgeSheet.getData(url, token);
+                Fetcher.log("fridge view shopping=" + data.shopping.size()
+                        + " dinnerDays=" + data.dinnerDaysSet());
+                ui.post(new Runnable() { public void run() {
+                    if (!isFinishing()) renderFridgeView(body, data);
+                }});
+            } catch (final Exception e) {
+                ui.post(new Runnable() { public void run() {
+                    if (isFinishing()) return;
+                    body.removeAllViews();
+                    body.addView(text("Couldn't load the fridge list.\n\n"
+                            + e.getMessage() + "\n\nTap REFRESH to try again, or check "
+                            + "the connection under ⚙ Settings.", 15, ORANGE));
+                }});
+            }
+        }}).start();
+    }
+
+    void renderFridgeView(final LinearLayout body, final FridgeSheet.Data data) {
+        body.removeAllViews();
+        body.addView(section("DINNER THIS WEEK"));
+        for (int i = 0; i < 7; i++) {
+            String menu = data.dinner[i].trim();
+            TextView t = text(FridgeSheet.DAY_NAMES[i] + " — "
+                    + (menu.isEmpty() ? "(nothing planned)" : menu),
+                    16, menu.isEmpty() ? MUTED : INK, !menu.isEmpty());
+            t.setPadding(dp(4), dp(5), dp(4), dp(5));
+            body.addView(t);
+        }
+        body.addView(section("SHOPPING LIST"));
+        if (data.shopping.isEmpty()) {
+            body.addView(text("The list is empty.", 15, MUTED));
+        } else {
+            body.addView(text(data.uncheckedCount() + " still to buy · tap an item "
+                    + "to check it off or put it back.", 14, MUTED));
+            for (final FridgeSheet.Item it : data.shopping) {
+                final TextView rowV = new TextView(this);
+                rowV.setTextSize(16);
+                rowV.setTypeface(serif(false));
+                rowV.setPadding(dp(10), dp(9), dp(10), dp(9));
+                LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(-1, -2);
+                lp.setMargins(0, dp(3), 0, dp(3));
+                rowV.setLayoutParams(lp);
+                // Shopping semantics: ☐ = still to buy, ☑ = done (muted).
+                rowV.setText((it.done ? "☑  " : "☐  ") + it.title
+                        + (it.by.isEmpty() ? "" : "  · " + it.by));
+                rowV.setTextColor(it.done ? MUTED : INK);
+                rowV.setBackground(roundStroke(it.done ? PAGE : TANLIGHT, 4,
+                        it.done ? TAN : GOLD, 1));
+                rowV.setOnClickListener(new View.OnClickListener() { public void onClick(View v) {
+                    toggleFridgeItem(body, it);
+                }});
+                body.addView(rowV);
+            }
+        }
+    }
+
+    void toggleFridgeItem(final LinearLayout body, final FridgeSheet.Item it) {
+        final String url = fridgeUrl(), token = fridgeToken();
+        final boolean newDone = !it.done;
+        new Thread(new Runnable() { public void run() {
+            try {
+                FridgeSheet.toggleItem(url, token, it.row, newDone, it.title);
+                Fetcher.log("fridge toggle row=" + it.row + " done=" + newDone);
+                ui.post(new Runnable() { public void run() {
+                    if (!isFinishing()) loadFridgeView(body);
+                }});
+            } catch (final Exception e) {
+                ui.post(new Runnable() { public void run() {
+                    if (isFinishing()) return;
+                    toast("Couldn't update \"" + it.title + "\": " + e.getMessage());
+                    loadFridgeView(body);
+                }});
+            }
+        }}).start();
     }
 
     void exportLog() {

@@ -99,6 +99,29 @@ public class TestFridge {
         check("parse empty rejected", throwsWith("web page",
                 () -> FridgeSheet.parseResponse("", 500)), "");
 
+        // --- shopping picker selection: exactly the checked items ---
+        List<String> ings = Arrays.asList("oil", "vinegar", "garlic", "salt",
+                "oregano", "pepper flakes", "paprika", "parsley");
+        boolean[] two = {true, false, true, false, false, false, false, false};
+        check("selected exactly checked", FridgeSheet.selectedItems(ings, two)
+                .equals(Arrays.asList("oil", "garlic")),
+                FridgeSheet.selectedItems(ings, two).toString());
+        check("count checked", FridgeSheet.countChecked(two) == 2, "");
+        boolean[] all = {true, true, true, true, true, true, true, true};
+        check("selected all", FridgeSheet.selectedItems(ings, all).size() == 8, "");
+        boolean[] none = new boolean[8];
+        check("selected none", FridgeSheet.selectedItems(ings, none).isEmpty(), "");
+        check("selected short array safe", FridgeSheet.selectedItems(ings,
+                new boolean[]{true}).equals(Arrays.asList("oil")), "");
+        check("selected null safe", FridgeSheet.selectedItems(null, all).isEmpty()
+                && FridgeSheet.selectedItems(ings, null).isEmpty()
+                && FridgeSheet.countChecked(null) == 0, "");
+
+        // --- toggle URL (row + done + item check for Code.gs) ---
+        String tg = FridgeSheet.buildUrl(base, "t", "toggle",
+                new String[][]{{"row", "3"}, {"done", "TRUE"}, {"item", "Mac & Cheese"}});
+        check("url toggle", tg.contains("&action=toggle&row=3&done=TRUE&item=Mac+%26+Cheese"), tg);
+
         System.out.println(pass + " passed, " + fail + " failed");
         if (fail > 0) System.exit(1);
     }

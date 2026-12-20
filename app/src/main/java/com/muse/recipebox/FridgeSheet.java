@@ -208,6 +208,39 @@ public class FridgeSheet {
         call(base, token, "dinner", new String[][]{{"day", DAYS[dayIdx]}, {"menu", menu}});
     }
 
+    /** Toggle a shopping item done/undone. Row + item title are both sent;
+     *  Code.gs verifies the title still sits on that row before writing,
+     *  so a list edited elsewhere can't check off the wrong item. */
+    public static void toggleItem(String base, String token, int row, boolean done, String item)
+            throws Exception {
+        call(base, token, "toggle", new String[][]{{"row", String.valueOf(row)},
+                {"done", done ? "TRUE" : "FALSE"}, {"item", item == null ? "" : item}});
+    }
+
+    /**
+     * Exactly the checked entries, in order. Selection state lives in one
+     * boolean[] the dialog rows toggle directly; this is the single place
+     * that turns it into the add list (desktop-tested), so what the rows
+     * show checked is what gets sent.
+     */
+    public static List<String> selectedItems(List<String> items, boolean[] checked) {
+        List<String> out = new ArrayList<String>();
+        if (items == null) return out;
+        for (int i = 0; i < items.size(); i++) {
+            if (checked != null && i < checked.length && checked[i]) {
+                String t = items.get(i) == null ? "" : items.get(i).trim();
+                if (!t.isEmpty()) out.add(t);
+            }
+        }
+        return out;
+    }
+
+    public static int countChecked(boolean[] checked) {
+        int n = 0;
+        if (checked != null) for (boolean b : checked) if (b) n++;
+        return n;
+    }
+
     private static JSONObject call(String base, String token, String action, String[][] params)
             throws Exception {
         String url = buildUrl(base, token, action, params);
@@ -216,7 +249,7 @@ public class FridgeSheet {
             String current = url;
             for (int hop = 0; hop < 6; hop++) {
                 c = (HttpURLConnection) new URL(current).openConnection();
-                c.setRequestProperty("User-Agent", "RecipeBox/1.2 (Android)");
+                c.setRequestProperty("User-Agent", "RecipeBox/1.4 (Android)");
                 c.setRequestProperty("Accept", "application/json");
                 c.setRequestProperty("Accept-Encoding", "gzip");
                 c.setConnectTimeout(12000);

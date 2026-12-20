@@ -177,3 +177,28 @@ Sheet flows unchanged (all 25 click listeners + dialogs traced in code).
 - Launcher icon: red cover, cream page with red spine + gold lines.
 - Tests: 100/100 desktop (TestParser 42, TestVideo 25, TestFridge 33).
   No emulator on this VM — on-device visual check is Matthew's screenshot.
+
+## v1.4.0 (Dec 20, 2026, from Matthew's live Fridge test)
+Live test 12:54 AM: TEST CONNECTION ok (shopping=0 dinnerDays=1), PLAN
+DINNER Tue set ok, but ADD TO SHOPPING LIST added 6 when he meant 2.
+Root cause: v1.2/v1.3 picker was AlertDialog multi-choice defaulting
+ALL ingredients checked with small stock checkboxes + "uncheck what you
+have" message; tapping the 2 he wanted unchecked them, adding the rest.
+- Picker rebuilt custom: big ☑/☐ rows rendered from one boolean[],
+  tap flips + re-renders row, live "N of M checked" count, Select
+  all/none, "Add checked" sends exactly FridgeSheet.selectedItems()
+  (desktop-tested). Log line "fridge add picker checked=N of M".
+- Gear ⚙ top-right of library = Settings dialog: Fridge Sheet
+  connection + Export log moved there (Log button gone from header).
+- Fridge button now opens a viewer: dinner Mon–Sun + shopping list
+  (☐ to buy / ☑ done, added-by shown) from the Sheet GET, REFRESH
+  button, tap item toggles done via Code.gs toggle action (row + item
+  title verified server-side), then reloads. Not-configured state
+  routes to connection settings.
+- Launcher label fixed: activity android:label="Recipe Box" (was
+  "Save to Recipe Box", showed wrong in app drawer); share target
+  intent-filter label stays "Save to Recipe Box". Badging confirms
+  launchable-activity label 'Recipe Box'.
+- Tests: 107/107 desktop (TestParser 42, TestVideo 25, TestFridge 40
+  incl. 7 new selection/toggle checks). No emulator — new dialogs
+  traced in code, on-device tap test is Matthew's.
