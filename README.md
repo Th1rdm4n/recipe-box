@@ -20,6 +20,14 @@ library. No blog life stories, no ads, no popups.
   ½×/1×/2×/3× ingredient scaler, tap-to-strike ingredient checklist,
   numbered steps, notes, favorites, mark-cooked counter, share as text.
 - **Library** — search, All/Favorites/Recent filters, sorting, image cache.
+- **Fridge Sheet connection (optional)** — if you run the companion
+  [Fridge Hub](https://github.com/Th1rdm4n/fridge-hub) tablet, paste the same
+  Apps Script `/exec` URL + token from its Settings into Recipe Box
+  (library header → **Fridge**). Then a recipe card gets
+  **ADD TO SHOPPING LIST** (checklist of the ingredients at the current
+  ½×/1×/2×/3× scale; items already on the shared list are skipped) and
+  **PLAN DINNER** (pick Mon–Sun, confirms before overwriting an existing
+  menu). URL/token live only in the phone's app preferences.
 - Local-only storage (`recipes.json` in app files). No account, no cloud,
   no AI API — summaries are extraction-based.
 
@@ -34,6 +42,10 @@ library. No blog life stories, no ads, no popups.
 - Paywalled / bot-blocked / JS-only recipe sites may fail to parse →
   link-only card with the original one tap away.
 - Scaler scales leading quantities only ("juice of 1 lemon" won't scale).
+- Fridge Sheet adds are one request per ingredient, so a big recipe takes a
+  few seconds (progress is shown, partial failures are reported, and a retry
+  skips what already landed). Duplicate detection is exact-match only
+  (case-insensitive, trimmed) — "1 cup flour" and "2 cups flour" both land.
 
 ## Build
 
@@ -49,8 +61,9 @@ Requires JDK + Android SDK build-tools 34 / platform android-34, with
 `~/workspace/tools/android-env.sh` — adjust for your machine) and a debug
 keystore at `~/.android/debug.keystore`. minSdk 26, targetSdk 34.
 
-Desktop parser tests: `tests/TestParser.java` (22 checks) and
-`tests/TestVideo.java` (24 checks) run on a plain JVM with an org.json jar.
+Desktop tests: `tests/TestParser.java` (22 checks), `tests/TestVideo.java`
+(24 checks), and `tests/TestFridge.java` (33 checks — Fridge Sheet URL
+encoding, dedupe, response parsing) run on a plain JVM with an org.json jar.
 
 ## License
 

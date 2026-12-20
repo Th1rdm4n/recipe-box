@@ -66,16 +66,21 @@ public class Recipe {
         r.notes = o.optString("notes"); r.favorite = o.optBoolean("favorite");
         r.savedDate = o.optLong("savedDate"); r.cookedCount = o.optInt("cookedCount");
         r.lastCooked = o.optLong("lastCooked");
-        r.ingredients = toList(o.optJSONArray("ingredients"));
-        r.instructions = toList(o.optJSONArray("instructions"));
+        r.ingredients = toList(o.optJSONArray("ingredients"), false);
+        r.instructions = toList(o.optJSONArray("instructions"), true);
         r.tags = toList(o.optJSONArray("tags"));
         return r;
     }
 
-    static List<String> toList(JSONArray a) {
+    static List<String> toList(JSONArray a) { return toList(a, false); }
+
+    static List<String> toList(JSONArray a, boolean steps) {
         List<String> l = new ArrayList<String>();
         if (a != null) for (int i = 0; i < a.length(); i++) {
-            String s = a.optString(i, "").trim();
+            // Clean on load so cards saved before a parser fix (e.g. scraped
+            // "☐" checkbox glyphs) render correctly without re-sharing.
+            String s = steps ? RecipeParser.cleanStep(a.optString(i, ""))
+                             : RecipeParser.cleanLine(a.optString(i, ""));
             if (!s.isEmpty()) l.add(s);
         }
         return l;

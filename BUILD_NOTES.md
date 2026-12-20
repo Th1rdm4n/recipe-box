@@ -1,10 +1,10 @@
 # Recipe Box — build notes
 
-v1.1 (versionCode 2), minSdk 26 / targetSdk 34, framework-only Java, programmatic views.
+v1.2 (versionCode 3), minSdk 26 / targetSdk 34, framework-only Java, programmatic views.
 Manual pipeline `./build.sh` (aapt → javac → d8 → zipalign → apksigner, debug key).
 No Gradle (Java networking blocked on this VM).
 Published: https://github.com/Th1rdm4n/recipe-box (public, MIT).
-STANDING INSTRUCTION (Dec 19 2026): keep the GitHub repo updated on
+STANDING INSTRUCTION (Matthew, Dec 19 2026): keep the GitHub repo updated on
 every revision without asking — push source + release APK each version, scrub
 any personal data, never commit secrets/tokens.
 
@@ -40,6 +40,48 @@ counts). The real win is structured data only — blog story/ads never enter the
   open original, share formatted text, edit, delete.
 - Log export from library header (fetch/parse diagnostics).
 
+## Fridge Sheet connection (v1.2, FridgeSheet.java) — optional
+Connects to the Fridge Hub shared shopping/dinner Google Sheet through the
+same Apps Script web app the fridge tablet uses. No server changes.
+- Setup: library header "Fridge" button (or tap a card's fridge buttons
+  unconfigured -> routed there). Paste the same /exec URL + token as Fridge
+  Hub Settings; stored in SharedPreferences ("recipebox": fridge_url /
+  fridge_token) on the phone only. Never hardcoded/logged/committed — log
+  lines carry action + counts only, and network exception messages (which
+  can embed the URL+token) are replaced with plain language. TEST CONNECTION
+  does action=get and reports shopping/dinner counts; a passing test also
+  saves. Disconnect forgets URL+token. App works fully without it.
+- API contract (all GET, token-gated, JSON, 302 redirect followed by hand,
+  12s connect / 20s read timeouts, all params URLEncoder UTF-8):
+    ?token=T&action=get                    -> {ok, shopping:[{row,item,done,by}], dinner:[{day,menu}]}
+    ?token=T&action=add&item=X&by=Y        -> {ok, row, item}
+    ?token=T&action=dinner&day=Mon&menu=X  -> {ok, day, menu}
+  Errors {ok:false,error:"..."} surface verbatim; non-JSON body (sign-in
+  page) gets the Execute-as-Me/Anyone hint. Same normalizeUrl rules as
+  Fridge Hub (https, /exec, query stripped, /dev rejected).
+- ADD TO SHOPPING LIST (card, under ingredients): checklist of ingredients
+  AS CURRENTLY SCALED (½×/1×/2×/3× selection), all checked, uncheck what
+  you have. Confirm: action=get first, skip exact-match (case-insensitive,
+  trimmed) items already on the list UNCHECKED (checked-off items don't
+  block re-adding; duplicate lines within the recipe also skip), then one
+  action=add per remaining item, sequentially, by="Recipe Box", with
+  progress. Report is honest: "Added N, skipped M already on list"; a
+  mid-batch failure stops the batch (no timeout pile-up) and reports
+  "Added X of Y" + error + retry note (retry dedupes what landed).
+- PLAN DINNER (card): Mon-Sun picker, action=get first; if that day has a
+  menu, confirm overwrite showing the existing text (same title = no-op
+  message); sets menu to the recipe title via action=dinner.
+- No-ingredient cards (video/link-only): shopping button disabled with the
+  reason shown; PLAN DINNER still works.
+- Also in v1.2 (already in the source tree, not in the v1.1 APK or
+  published v1.1 source): parser leading-glyph cleanup (cleanLine/cleanStep
+  strips scraped ☐/bullets/step numbers; Recipe.fromJson cleans on load).
+- Limits: one add call per ingredient, so a big recipe takes a few seconds
+  (progress shown). Dedupe is exact-match only — "1 cup flour" vs
+  "2 cups flour" both land. v1.2 connection NOT yet tested against the
+  live Sheet (v1.1 itself not yet on-device tested either); logic covered
+  by tests/TestFridge.java.
+
 ## Limits
 - Paywalled / bot-blocked / JS-only sites may fail to fetch or parse → link-only card.
   From this VM, Allrecipes/Simply Recipes/Budget Bytes bot-blocked the fetch;
@@ -64,4 +106,8 @@ heuristic blog, microdata, link-only, scaler cases, URL extraction), all pass.
 tests/TestVideo.java — 24 checks (platform detection, 4 caption fixtures,
 oEmbed/og shapes), all pass. Live oEmbed verified from VM Dec 19 2026 for
 both YouTube and TikTok (public endpoints returned JSON).
-Run: javac with org.json jar + Recipe/RecipeParser/Scaler, optional real HTML file arg.
+tests/TestFridge.java — 33 checks (URL building/encoding incl. fractions/&/+,
+normalizeUrl accept/reject, dedupe partition, get-response parsing, server
+error surfacing), all pass. No network in tests.
+Run: javac with org.json jar + Recipe/RecipeParser/Scaler (TestVideo adds
+VideoImport; TestFridge adds Fetcher/FridgeSheet), optional real HTML file arg.

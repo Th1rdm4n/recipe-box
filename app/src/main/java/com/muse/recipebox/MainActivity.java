@@ -2,7 +2,9 @@ package com.muse.recipebox;
 
 import android.app.Activity;
 import android.app.AlertDialog;
+import android.content.DialogInterface;
 import android.content.Intent;
+import android.content.SharedPreferences;
 import android.graphics.Bitmap;
 import android.graphics.BitmapFactory;
 import android.graphics.Color;
@@ -13,6 +15,7 @@ import android.os.Bundle;
 import android.os.Handler;
 import android.os.Looper;
 import android.text.Editable;
+import android.text.InputType;
 import android.text.TextWatcher;
 import android.view.Gravity;
 import android.view.View;
@@ -338,6 +341,22 @@ public class MainActivity extends Activity {
             pad.addView(t);
         }
 
+        // Fridge Sheet actions (optional connection; see fridgeSettingsDialog)
+        if (r.ingredients.isEmpty()) {
+            Button shopOff = bigBtn("ADD TO SHOPPING LIST", 0xFFB9A88F);
+            shopOff.setEnabled(false);
+            pad.addView(shopOff);
+            pad.addView(text("No ingredients on this card, so there's nothing to add — "
+                    + "add ingredients via Edit below and this button turns on.", 14, MUTED));
+        } else {
+            Button shop = bigBtn("ADD TO SHOPPING LIST", AVOCADO);
+            shop.setOnClickListener(new View.OnClickListener() { public void onClick(View v) { addToShoppingDialog(r); }});
+            pad.addView(shop);
+        }
+        Button plan = bigBtn("PLAN DINNER", ORANGE);
+        plan.setOnClickListener(new View.OnClickListener() { public void onClick(View v) { planDinnerDialog(r); }});
+        pad.addView(plan);
+
         pad.addView(section("INSTRUCTIONS"));
         if (r.instructions.isEmpty()) pad.addView(text("No instructions parsed.", 15, MUTED));
         int step = 1;
@@ -410,6 +429,324 @@ public class MainActivity extends Activity {
     void openUrl(String url) {
         try { startActivity(new Intent(Intent.ACTION_VIEW, Uri.parse(url))); }
         catch (Exception e) { toast("Couldn't open link"); }
+    }
+
+    // ---------- Fridge Sheet (optional shopping/dinner connection) ----------
+    // Same Apps Script /exec URL + token as Fridge Hub Settings, stored in
+    // SharedPreferences on this phone only. Never logged or hardcoded.
+    SharedPreferences fridgePrefs() { return getSharedPreferences("recipebox", MODE_PRIVATE); }
+    String fridgeUrl() { return fridgePrefs().getString("fridge_url", ""); }
+    String fridgeToken() { return fridgePrefs().getString("fridge_token", ""); }
+    boolean fridgeConfigured() { return FridgeSheet.isConfigured(fridgeUrl(), fridgeToken()); }
+
+    AlertDialog progressDialog(String title, String msg) {
+        return new AlertDialog.Builder(this).setTitle(title).setMessage(msg)
+                .setCancelable(false).show();
+    }
+
+    void resultDialog(String title, String msg) {
+        if (isFinishing()) return;
+        new AlertDialog.Builder(this).setTitle(title).setMessage(msg)
+                .setPositiveButton("OK", null).show();
+    }
+
+    void notConfiguredDialog(final String what) {
+        new AlertDialog.Builder(this)
+                .setTitle("Fridge Sheet not connected")
+                .setMessage(what + " needs the optional Fridge Sheet connection — the same "
+                        + "Apps Script URL and token you entered in Fridge Hub Settings on "
+                        + "the fridge tablet.\n\nRecipe Box works fully without it; connect "
+                        + "once here and ingredients/dinners go straight to the shared list "
+                        + "everyone with the Sheet sees.")
+                .setPositiveButton("Open Fridge settings", new DialogInterface.OnClickListener() {
+                    public void onClick(DialogInterface d, int w) { fridgeSettingsDialog(); }})
+                .setNegativeButton("Not now", null).show();
+    }
+
+    void fridgeSettingsDialog() {
+        LinearLayout form = col();
+        form.setPadding(dp(16), dp(8), dp(16), dp(8));
+        form.addView(text("Optional. Paste the same Apps Script /exec URL and token you "
+                + "put in Fridge Hub Settings on the fridge tablet. Then a recipe card can "
+                + "send its ingredients to the shared shopping list and put itself on the "
+                + "dinner plan. Recipe Box works fully without this.", 15, INK));
+        form.addView(text("Apps Script URL", 14, MUTED, true));
+        final EditText urlIn = new EditText(this);
+        urlIn.setHint("https://script.google.com/macros/s/…/exec");
+        urlIn.setSingleLine(true);
+        urlIn.setText(fridgeUrl());
+        form.addView(urlIn);
+        form.addView(text("Token (same secret word as Fridge Hub)", 14, MUTED, true));
+        final EditText tokenIn = new EditText(this);
+        tokenIn.setHint("your secret word");
+        tokenIn.setSingleLine(true);
+        tokenIn.setInputType(InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_VARIATION_PASSWORD);
+        tokenIn.setText(fridgeToken());
+        form.addView(tokenIn);
+        final TextView status = text(fridgeConfigured()
+                ? "Connected settings are saved on this phone. TEST CONNECTION re-checks them."
+                : "Not connected yet.", 14, MUTED);
+        form.addView(status);
+
+        LinearLayout row = row();
+        Button test = bigBtn("TEST CONNECTION", ORANGE);
+        Button save = bigBtn("SAVE", AVOCADO);
+        row.addView(test, weight()); row.addView(save, weight());
+        form.addView(row);
+        if (fridgeConfigured() || !fridgeUrl().isEmpty()) {
+            Button clear = chip("Disconnect (forget URL + token)", false);
+            clear.setOnClickListener(new View.OnClickListener() { public void onClick(View v) {
+                fridgePrefs().edit().remove("fridge_url").remove("fridge_token").apply();
+                urlIn.setText(""); tokenIn.setText("");
+                status.setText("Disconnected. The fridge tablet and Sheet are untouched.");
+                status.setTextColor(MUTED);
+            }});
+            form.addView(clear);
+        }
+
+        test.setOnClickListener(new View.OnClickListener() { public void onClick(View v) {
+            final String url;
+            final String token = tokenIn.getText().toString().trim();
+            try {
+                url = FridgeSheet.normalizeUrl(urlIn.getText().toString());
+                if (token.isEmpty()) throw new Exception("Enter the token too — the same secret word as in Fridge Hub Settings");
+            } catch (Exception e) {
+                status.setText(e.getMessage()); status.setTextColor(ORANGE); return;
+            }
+            status.setText("Testing connection…"); status.setTextColor(MUTED);
+            new Thread(new Runnable() { public void run() {
+                try {
+                    final FridgeSheet.Data data = FridgeSheet.getData(url, token);
+                    Fetcher.log("fridge test ok shopping=" + data.shopping.size()
+                            + " dinnerDays=" + data.dinnerDaysSet());
+                    ui.post(new Runnable() { public void run() {
+                        if (isFinishing()) return;
+                        // A passing test saves, so there's no test-works-but-
+                        // forgot-to-save trap.
+                        fridgePrefs().edit().putString("fridge_url", url)
+                                .putString("fridge_token", token).apply();
+                        urlIn.setText(url);
+                        status.setText("Connected ✓ — " + data.shopping.size()
+                                + " shopping item(s) on the list (" + data.uncheckedCount()
+                                + " still to buy), dinner planned for " + data.dinnerDaysSet()
+                                + " of 7 days. Settings saved.");
+                        status.setTextColor(AVOCADO);
+                    }});
+                } catch (final Exception e) {
+                    ui.post(new Runnable() { public void run() {
+                        if (isFinishing()) return;
+                        status.setText("Couldn't connect: " + e.getMessage()
+                                + "\nNothing was saved — fix it and test again, or tap SAVE "
+                                + "to keep what you typed.");
+                        status.setTextColor(ORANGE);
+                    }});
+                }
+            }}).start();
+        }});
+
+        save.setOnClickListener(new View.OnClickListener() { public void onClick(View v) {
+            String rawUrl = urlIn.getText().toString().trim();
+            String token = tokenIn.getText().toString().trim();
+            if (rawUrl.isEmpty() && token.isEmpty()) {
+                fridgePrefs().edit().remove("fridge_url").remove("fridge_token").apply();
+                status.setText("Connection cleared."); status.setTextColor(MUTED);
+                toast("Fridge Sheet connection cleared");
+                return;
+            }
+            try {
+                String url = FridgeSheet.normalizeUrl(rawUrl);
+                if (token.isEmpty()) throw new Exception("Enter the token too — the same secret word as in Fridge Hub Settings");
+                fridgePrefs().edit().putString("fridge_url", url)
+                        .putString("fridge_token", token).apply();
+                urlIn.setText(url);
+                status.setText("Saved. Tap TEST CONNECTION to verify it reaches the Sheet.");
+                status.setTextColor(AVOCADO);
+                toast("Fridge settings saved");
+            } catch (Exception e) {
+                status.setText(e.getMessage()); status.setTextColor(ORANGE);
+            }
+        }});
+
+        ScrollView sv = new ScrollView(this); sv.addView(form);
+        new AlertDialog.Builder(this).setTitle("Fridge Sheet connection").setView(sv)
+                .setNegativeButton("Close", null).show();
+    }
+
+    String scaleLabel() {
+        if (scaleFactor == 0.5) return "½×";
+        if (scaleFactor == 2) return "2×";
+        if (scaleFactor == 3) return "3×";
+        return "1×";
+    }
+
+    void addToShoppingDialog(final Recipe r) {
+        if (!fridgeConfigured()) { notConfiguredDialog("Adding ingredients to the shopping list"); return; }
+        final List<String> scaled = new ArrayList<String>();
+        for (String ing : r.ingredients) {
+            String s = Scaler.scale(ing, scaleFactor).trim();
+            if (!s.isEmpty()) scaled.add(s);
+        }
+        if (scaled.isEmpty()) { toast("No ingredients on this card"); return; }
+        final CharSequence[] items = scaled.toArray(new CharSequence[0]);
+        final boolean[] checked = new boolean[scaled.size()];
+        for (int i = 0; i < checked.length; i++) checked[i] = true;
+        new AlertDialog.Builder(this)
+                .setTitle("Add to shopping list" + (scaleFactor == 1.0 ? "" : " (" + scaleLabel() + ")"))
+                .setMessage("Uncheck anything you already have. Items already on the "
+                        + "fridge list are skipped automatically.")
+                .setMultiChoiceItems(items, checked, new DialogInterface.OnMultiChoiceClickListener() {
+                    public void onClick(DialogInterface d, int which, boolean isChecked) {
+                        checked[which] = isChecked;
+                    }})
+                .setPositiveButton("Add selected", new DialogInterface.OnClickListener() {
+                    public void onClick(DialogInterface d, int w) {
+                        List<String> selected = new ArrayList<String>();
+                        for (int i = 0; i < scaled.size(); i++)
+                            if (checked[i]) selected.add(scaled.get(i));
+                        if (selected.isEmpty()) toast("Nothing selected — nothing added");
+                        else runAddToShopping(selected);
+                    }})
+                .setNegativeButton("Cancel", null).show();
+    }
+
+    void runAddToShopping(final List<String> selected) {
+        final String url = fridgeUrl(), token = fridgeToken();
+        final AlertDialog prog = progressDialog("Adding to shopping list…",
+                "Checking what's already on the fridge list…");
+        new Thread(new Runnable() { public void run() {
+            final FridgeSheet.Partition part;
+            try {
+                FridgeSheet.Data data = FridgeSheet.getData(url, token);
+                part = FridgeSheet.partition(selected, data.uncheckedTitles());
+            } catch (final Exception e) {
+                ui.post(new Runnable() { public void run() {
+                    prog.dismiss();
+                    resultDialog("Shopping list", "Nothing was added — couldn't check the "
+                            + "current list first.\n\n" + e.getMessage());
+                }});
+                return;
+            }
+            int added = 0;
+            String failure = null;
+            for (int i = 0; i < part.toAdd.size(); i++) {
+                final int n = i + 1, total = part.toAdd.size();
+                ui.post(new Runnable() { public void run() {
+                    if (!isFinishing()) prog.setMessage("Adding " + n + " of " + total + "…");
+                }});
+                try {
+                    FridgeSheet.addItem(url, token, part.toAdd.get(i), "Recipe Box");
+                    added++;
+                } catch (Exception e) {
+                    // Stop at the first failure: if the connection or token
+                    // is broken, retrying every remaining item just stacks
+                    // up timeouts. What's already added stays added.
+                    failure = e.getMessage();
+                    break;
+                }
+            }
+            final int fAdded = added;
+            final String fFailure = failure;
+            Fetcher.log("fridge add selected=" + selected.size() + " added=" + fAdded
+                    + " skipped=" + part.skipped.size() + " failed=" + (fFailure != null));
+            ui.post(new Runnable() { public void run() {
+                prog.dismiss();
+                StringBuilder msg = new StringBuilder();
+                if (fFailure == null) {
+                    msg.append("Added ").append(fAdded).append(" item(s) to the fridge shopping list");
+                    if (!part.skipped.isEmpty())
+                        msg.append(", skipped ").append(part.skipped.size()).append(" already on list");
+                    msg.append(".");
+                    if (fAdded == 0 && !part.skipped.isEmpty())
+                        msg.append("\n\nEverything selected was already there.");
+                } else {
+                    msg.append("Added ").append(fAdded).append(" of ").append(part.toAdd.size())
+                            .append(" item(s), then hit a problem:\n\n").append(fFailure)
+                            .append("\n\nThe remaining ").append(part.toAdd.size() - fAdded)
+                            .append(" weren't tried. Tap ADD TO SHOPPING LIST again to retry — "
+                                    + "items that made it will be skipped as already on list.");
+                    if (!part.skipped.isEmpty())
+                        msg.append("\n(Skipped ").append(part.skipped.size())
+                                .append(" that were already on list.)");
+                }
+                resultDialog("Shopping list", msg.toString());
+            }});
+        }}).start();
+    }
+
+    void planDinnerDialog(final Recipe r) {
+        if (!fridgeConfigured()) { notConfiguredDialog("Planning dinner"); return; }
+        if (r.title == null || r.title.trim().isEmpty()) { toast("This card has no title to plan"); return; }
+        new AlertDialog.Builder(this)
+                .setTitle("Plan dinner — which day?")
+                .setItems(FridgeSheet.DAY_NAMES, new DialogInterface.OnClickListener() {
+                    public void onClick(DialogInterface d, int which) {
+                        fetchAndPlanDinner(r, which);
+                    }})
+                .setNegativeButton("Cancel", null).show();
+    }
+
+    void fetchAndPlanDinner(final Recipe r, final int dayIdx) {
+        final String url = fridgeUrl(), token = fridgeToken();
+        final String title = r.title.trim();
+        final AlertDialog prog = progressDialog("Checking the dinner plan…",
+                "Seeing what's on the fridge for " + FridgeSheet.DAY_NAMES[dayIdx] + "…");
+        new Thread(new Runnable() { public void run() {
+            try {
+                final FridgeSheet.Data data = FridgeSheet.getData(url, token);
+                ui.post(new Runnable() { public void run() {
+                    prog.dismiss();
+                    if (isFinishing()) return;
+                    String existing = data.dinner[dayIdx];
+                    if (existing.equalsIgnoreCase(title)) {
+                        resultDialog("Dinner plan", "\"" + title + "\" is already planned for "
+                                + FridgeSheet.DAY_NAMES[dayIdx] + ". Nothing changed.");
+                    } else if (!existing.isEmpty()) {
+                        new AlertDialog.Builder(MainActivity.this)
+                                .setTitle(FridgeSheet.DAY_NAMES[dayIdx] + " already planned")
+                                .setMessage("\"" + existing + "\" is on the fridge for "
+                                        + FridgeSheet.DAY_NAMES[dayIdx] + ".\n\nReplace it with \""
+                                        + title + "\"?")
+                                .setPositiveButton("Replace", new DialogInterface.OnClickListener() {
+                                    public void onClick(DialogInterface d, int w) {
+                                        doSetDinner(r, dayIdx);
+                                    }})
+                                .setNegativeButton("Keep existing", null).show();
+                    } else {
+                        doSetDinner(r, dayIdx);
+                    }
+                }});
+            } catch (final Exception e) {
+                ui.post(new Runnable() { public void run() {
+                    prog.dismiss();
+                    resultDialog("Dinner plan", "Couldn't check the current dinner plan, so "
+                            + "nothing was changed.\n\n" + e.getMessage());
+                }});
+            }
+        }}).start();
+    }
+
+    void doSetDinner(final Recipe r, final int dayIdx) {
+        final String url = fridgeUrl(), token = fridgeToken();
+        final String title = r.title.trim();
+        final AlertDialog prog = progressDialog("Setting dinner…",
+                FridgeSheet.DAY_NAMES[dayIdx] + ": " + title);
+        new Thread(new Runnable() { public void run() {
+            try {
+                FridgeSheet.setDinner(url, token, dayIdx, title);
+                Fetcher.log("fridge dinner set day=" + FridgeSheet.DAYS[dayIdx]);
+                ui.post(new Runnable() { public void run() {
+                    prog.dismiss();
+                    resultDialog("Dinner plan", "✓ " + FridgeSheet.DAY_NAMES[dayIdx]
+                            + " dinner set to \"" + title + "\" — it'll show on the fridge.");
+                }});
+            } catch (final Exception e) {
+                ui.post(new Runnable() { public void run() {
+                    prog.dismiss();
+                    resultDialog("Dinner plan", "Couldn't set " + FridgeSheet.DAY_NAMES[dayIdx]
+                            + " dinner — nothing was changed.\n\n" + e.getMessage());
+                }});
+            }
+        }}).start();
     }
 
     // ---------- dialogs ----------
@@ -515,6 +852,12 @@ public class MainActivity extends Activity {
         TextView t = text(title, 20, GOLD, true);
         h.addView(t, weight());
         if (library) {
+            Button fridge = new Button(this);
+            fridge.setText("Fridge");
+            fridge.setTextColor(Color.WHITE);
+            fridge.setBackgroundColor(0x00000000);
+            fridge.setOnClickListener(new View.OnClickListener() { public void onClick(View v) { fridgeSettingsDialog(); }});
+            h.addView(fridge);
             Button log = new Button(this);
             log.setText("Log");
             log.setTextColor(Color.WHITE);
@@ -590,7 +933,7 @@ public class MainActivity extends Activity {
     static String joinLines(List<String> l) { StringBuilder b = new StringBuilder(); for (String s : l) b.append(s).append("\n"); return b.toString().trim(); }
     static List<String> splitLines(String s) {
         List<String> out = new ArrayList<String>();
-        for (String p : s.split("\\n")) { p = p.trim(); if (!p.isEmpty()) out.add(p); }
+        for (String p : s.split("\\n")) { p = RecipeParser.cleanLine(p); if (!p.isEmpty()) out.add(p); }
         return out;
     }
 }

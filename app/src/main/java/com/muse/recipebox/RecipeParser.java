@@ -50,10 +50,10 @@ public class RecipeParser {
         r.description = clean(r.description);
         r.summary = summarize(r);
         List<String> ing = new ArrayList<String>();
-        for (String s : r.ingredients) { s = clean(s); if (!s.isEmpty()) ing.add(s); }
+        for (String s : r.ingredients) { s = cleanLine(s); if (!s.isEmpty()) ing.add(s); }
         r.ingredients = ing;
         List<String> ins = new ArrayList<String>();
-        for (String s : r.instructions) { s = clean(s); if (!s.isEmpty()) ins.add(s); }
+        for (String s : r.instructions) { s = cleanStep(s); if (!s.isEmpty()) ins.add(s); }
         r.instructions = ins;
     }
 
@@ -175,7 +175,7 @@ public class RecipeParser {
         if (o instanceof String) {
             String s = stripTags((String) o);
             for (String part : s.split("\\r?\\n+")) {
-                part = part.trim().replaceFirst("^\\d+[.)]\\s*", "");
+                part = cleanStep(part);
                 if (!part.isEmpty()) out.add(part);
             }
         } else if (o instanceof JSONArray) {
@@ -191,7 +191,7 @@ public class RecipeParser {
             } else {
                 String text = str(j.opt("text"));
                 if (text.isEmpty()) text = str(j.opt("name"));
-                if (!text.isEmpty()) out.add(stripTags(text));
+                if (!text.isEmpty()) out.add(cleanStep(text));
                 collectInstructions(j.opt("itemListElement"), out);
             }
         }
@@ -235,7 +235,7 @@ public class RecipeParser {
         if (!lm.find()) return out;
         Matcher im = Pattern.compile("(?is)<li[^>]*>(.*?)</li>").matcher(lm.group(1));
         while (im.find() && out.size() < 60) {
-            String s = clean(stripTags(im.group(1)));
+            String s = cleanLine(im.group(1));
             if (s.length() > 1 && s.length() < 500) out.add(s);
         }
         return out;
@@ -284,12 +284,12 @@ public class RecipeParser {
         if (o instanceof JSONArray) {
             JSONArray a = (JSONArray) o;
             for (int i = 0; i < a.length(); i++) {
-                String s = clean(stripTags(str(a.opt(i))));
+                String s = cleanLine(str(a.opt(i)));
                 if (!s.isEmpty()) out.add(s);
             }
         } else if (o instanceof String) {
             for (String part : ((String) o).split("\\r?\\n")) {
-                String s = clean(stripTags(part));
+                String s = cleanLine(part);
                 if (!s.isEmpty()) out.add(s);
             }
         }
@@ -359,7 +359,7 @@ public class RecipeParser {
         List<String> out = new ArrayList<String>();
         Matcher m = Pattern.compile(regex).matcher(s);
         while (m.find() && out.size() < 80) {
-            String v = clean(stripTags(m.group(1)));
+            String v = cleanLine(m.group(1));
             if (!v.isEmpty()) out.add(v);
         }
         return out;
@@ -374,6 +374,42 @@ public class RecipeParser {
         if (s == null) return "";
         s = decodeEntities(stripTags(s));
         return s.replaceAll("\\s+", " ").trim();
+    }
+
+    // Leading list decoration scraped from pages/captions: checkbox glyphs
+    // (Love and Lemons et al. render "☐ ⅓ cup..." in the ingredient text
+    // itself), bullets, dashes, asterisks. The UI draws its own checkbox /
+    // step number, so any of these left in the text double up on screen.
+    private static final Pattern LEADING_GLYPHS = Pattern.compile(
+        "^[\\s\\uFE0F\\u200B\\u00A0☐☑☒□■▪▫•·◦‣⁃✓✔✗✘\\-–—*+>»›|]+");
+
+    /** Clean one ingredient line: strip leading checkbox/bullet glyphs and
+     *  normalize punctuation spacing ("1 garlic clove , minced"). */
+    public static String cleanLine(String s) {
+        s = clean(s);
+        if (s.isEmpty()) return s;
+        // Preserve HowToSection headers ("— Bake —") added by the parser.
+        if (s.startsWith("—") && s.endsWith("—") && s.length() > 2)
+            return normalizePunctuation(s);
+        String prev;
+        do { prev = s; s = LEADING_GLYPHS.matcher(s).replaceFirst("").trim(); }
+        while (!s.equals(prev) && !s.isEmpty());
+        return normalizePunctuation(s);
+    }
+
+    /** Clean one instruction step: cleanLine plus a leading "1." / "Step 2:"
+     *  number, since the UI numbers steps itself. Section headers pass through. */
+    public static String cleanStep(String s) {
+        s = cleanLine(s);
+        if (s.startsWith("—")) return s;
+        return s.replaceFirst("(?i)^(?:step\\s*)?\\d{1,2}[.)\\-:]\\s+", "").trim();
+    }
+
+    static String normalizePunctuation(String s) {
+        s = s.replaceAll("\\s+([,.;:!?%)\\]])", "$1");   // "clove , minced" -> "clove, minced"
+        s = s.replaceAll("([(\\[])\\s+", "$1");          // "( minced )" -> "(minced)"
+        s = s.replaceAll(",(?=[A-Za-z])", ", ");          // "clove,minced" -> "clove, minced" (keeps 1,000)
+        return s.trim();
     }
 
     public static String decodeEntities(String s) {

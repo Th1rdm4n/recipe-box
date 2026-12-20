@@ -1,0 +1,268 @@
+package com.muse.recipebox;
+
+import org.json.JSONArray;
+import org.json.JSONObject;
+import java.io.ByteArrayOutputStream;
+import java.io.InputStream;
+import java.net.HttpURLConnection;
+import java.net.URL;
+import java.net.URLEncoder;
+import java.util.ArrayList;
+import java.util.HashSet;
+import java.util.List;
+import java.util.Locale;
+import java.util.Set;
+import java.util.zip.GZIPInputStream;
+
+/**
+ * Optional connection to the Fridge Hub shared shopping/dinner Sheet,
+ * through the same Google Apps Script web app the fridge tablet uses
+ * (fridge-hub/apps-script/Code.gs). All actions are token-gated GETs
+ * answered with JSON after a 302 redirect:
+ *   ?token=T&action=get                    -> {ok, shopping:[{row,item,done,by}], dinner:[{day,menu}]}
+ *   ?token=T&action=add&item=X&by=Y        -> {ok, row, item}
+ *   ?token=T&action=dinner&day=Mon&menu=X  -> {ok, day, menu}
+ * Errors come back as {ok:false, error:"..."} and are thrown verbatim.
+ *
+ * Pure Java + org.json (no Android types) so the URL building, response
+ * parsing, and dedupe logic run in desktop tests. URL/token storage is
+ * the caller's job (SharedPreferences in MainActivity). The token is
+ * never logged: log lines carry the action and counts only, and network
+ * exception messages (which can embed the full URL) are not surfaced.
+ * All network methods block: call off the UI thread.
+ */
+public class FridgeSheet {
+    /** Plain-language failure safe to show (and log) as-is. */
+    public static class FridgeException extends Exception {
+        public FridgeException(String msg) { super(msg); }
+    }
+
+    public static final String[] DAYS = {"Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"};
+    public static final String[] DAY_NAMES =
+            {"Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday", "Sunday"};
+
+    public static class Item {
+        public String title = "";
+        public boolean done;
+        public String by = "";
+        public int row;
+    }
+
+    public static class Data {
+        public final List<Item> shopping = new ArrayList<Item>();
+        public final String[] dinner = new String[7]; // Mon..Sun, "" = blank
+
+        Data() { for (int i = 0; i < 7; i++) dinner[i] = ""; }
+
+        /** Titles of unchecked shopping items — the dedupe set. */
+        public List<String> uncheckedTitles() {
+            List<String> out = new ArrayList<String>();
+            for (Item it : shopping) if (!it.done) out.add(it.title);
+            return out;
+        }
+
+        public int uncheckedCount() {
+            int n = 0;
+            for (Item it : shopping) if (!it.done) n++;
+            return n;
+        }
+
+        public int dinnerDaysSet() {
+            int n = 0;
+            for (String m : dinner) if (!m.trim().isEmpty()) n++;
+            return n;
+        }
+    }
+
+    /** Result of splitting selected ingredients against the current list. */
+    public static class Partition {
+        public final List<String> toAdd = new ArrayList<String>();
+        public final List<String> skipped = new ArrayList<String>();
+    }
+
+    public static boolean isConfigured(String url, String token) {
+        return url != null && !url.trim().isEmpty()
+                && token != null && !token.trim().isEmpty();
+    }
+
+    /**
+     * Normalize a pasted Apps Script Web App URL, or throw with a
+     * plain-English reason. Same rules as Fridge Hub: https, ends /exec,
+     * stray query text stripped, /dev test URL rejected.
+     */
+    public static String normalizeUrl(String raw) throws Exception {
+        String v = raw == null ? "" : raw.trim();
+        if (v.isEmpty()) throw new Exception("Paste the Apps Script URL first");
+        int q = v.indexOf('?');
+        if (q >= 0) v = v.substring(0, q);
+        while (v.endsWith("/")) v = v.substring(0, v.length() - 1);
+        if (!v.startsWith("https://"))
+            throw new Exception("URL must start with https:// — copy the full deployment URL");
+        if (v.endsWith("/dev"))
+            throw new Exception("That's the /dev test URL, which needs a Google sign-in. "
+                    + "Use the deployment URL ending in /exec");
+        if (!v.endsWith("/exec"))
+            throw new Exception("URL should end in /exec — copy it from Deploy > Manage deployments");
+        return v;
+    }
+
+    static String enc(String s) {
+        try { return URLEncoder.encode(s == null ? "" : s, "UTF-8"); }
+        catch (Exception e) { return ""; } // UTF-8 always exists
+    }
+
+    /** Build the full request URL with every parameter URL-encoded. */
+    public static String buildUrl(String base, String token, String action, String[][] params) {
+        StringBuilder u = new StringBuilder(base.trim());
+        u.append("?token=").append(enc(token.trim()));
+        u.append("&action=").append(enc(action));
+        if (params != null)
+            for (String[] kv : params)
+                u.append('&').append(enc(kv[0])).append('=').append(enc(kv[1]));
+        return u.toString();
+    }
+
+    /** Dedupe key: exact match, case-insensitive, trimmed. Nothing fuzzier. */
+    public static String normItem(String s) {
+        return s == null ? "" : s.trim().toLowerCase(Locale.US);
+    }
+
+    /**
+     * Split selected ingredients into to-add vs skipped. An ingredient is
+     * skipped when an unchecked item already on the list matches it
+     * exactly (case-insensitive, trimmed), or when the same line was
+     * already selected earlier in this batch. Checked-off items do not
+     * block re-adding — if it's ticked, you presumably still need it.
+     */
+    public static Partition partition(List<String> selected, List<String> uncheckedOnList) {
+        Set<String> seen = new HashSet<String>();
+        for (String t : uncheckedOnList) seen.add(normItem(t));
+        Partition p = new Partition();
+        for (String s : selected) {
+            String item = s == null ? "" : s.trim();
+            if (item.isEmpty()) continue;
+            if (seen.contains(normItem(item))) p.skipped.add(item);
+            else { p.toAdd.add(item); seen.add(normItem(item)); }
+        }
+        return p;
+    }
+
+    // ---------- response parsing (pure, desktop-testable) ----------
+
+    /** Parse a response body; throws the server's error text on ok:false. */
+    public static JSONObject parseResponse(String body, int httpCode) throws Exception {
+        String b = body == null ? "" : body.trim();
+        if (!b.startsWith("{"))
+            throw new FridgeException("Got a web page instead of data (HTTP " + httpCode
+                    + "). Check the deployment is Execute as Me / Who has access: "
+                    + "Anyone, and the URL ends in /exec");
+        JSONObject j;
+        try { j = new JSONObject(b); }
+        catch (Exception e) { throw new FridgeException("The Fridge Sheet sent back unreadable data."); }
+        if (!j.optBoolean("ok"))
+            throw new FridgeException(j.optString("error", "The Fridge Sheet returned an error"));
+        return j;
+    }
+
+    public static Data parseData(JSONObject j) {
+        Data d = new Data();
+        JSONArray shop = j.optJSONArray("shopping");
+        if (shop != null) {
+            for (int i = 0; i < shop.length(); i++) {
+                JSONObject o = shop.optJSONObject(i);
+                if (o == null) continue;
+                Item it = new Item();
+                it.title = o.optString("item").trim();
+                if (it.title.isEmpty()) continue;
+                it.done = o.optBoolean("done");
+                it.by = o.optString("by").trim();
+                it.row = o.optInt("row", 0);
+                d.shopping.add(it);
+            }
+        }
+        JSONArray din = j.optJSONArray("dinner");
+        if (din != null) {
+            for (int i = 0; i < din.length(); i++) {
+                JSONObject o = din.optJSONObject(i);
+                if (o == null) continue;
+                String day = o.optString("day").trim();
+                for (int k = 0; k < 7; k++)
+                    if (DAYS[k].equalsIgnoreCase(day))
+                        d.dinner[k] = o.optString("menu").trim();
+            }
+        }
+        return d;
+    }
+
+    // ---------- network (blocking; off the UI thread) ----------
+
+    public static Data getData(String base, String token) throws Exception {
+        return parseData(call(base, token, "get", null));
+    }
+
+    public static void addItem(String base, String token, String item, String by) throws Exception {
+        call(base, token, "add", new String[][]{{"item", item}, {"by", by}});
+    }
+
+    public static void setDinner(String base, String token, int dayIdx, String menu) throws Exception {
+        call(base, token, "dinner", new String[][]{{"day", DAYS[dayIdx]}, {"menu", menu}});
+    }
+
+    private static JSONObject call(String base, String token, String action, String[][] params)
+            throws Exception {
+        String url = buildUrl(base, token, action, params);
+        HttpURLConnection c = null;
+        try {
+            String current = url;
+            for (int hop = 0; hop < 6; hop++) {
+                c = (HttpURLConnection) new URL(current).openConnection();
+                c.setRequestProperty("User-Agent", "RecipeBox/1.2 (Android)");
+                c.setRequestProperty("Accept", "application/json");
+                c.setRequestProperty("Accept-Encoding", "gzip");
+                c.setConnectTimeout(12000);
+                c.setReadTimeout(20000);
+                // Apps Script answers /exec with a 302 to
+                // googleusercontent.com; follow it by hand so the hop
+                // limit and error handling stay ours.
+                c.setInstanceFollowRedirects(false);
+                int code = c.getResponseCode();
+                if (code >= 300 && code < 400) {
+                    String loc = c.getHeaderField("Location");
+                    c.disconnect(); c = null;
+                    if (loc == null || loc.isEmpty())
+                        throw new FridgeException("The Fridge Sheet redirected without a destination.");
+                    current = new URL(new URL(current), loc).toString();
+                    continue;
+                }
+                InputStream in = code >= 400 ? c.getErrorStream() : c.getInputStream();
+                String body = "";
+                if (in != null) {
+                    if ("gzip".equalsIgnoreCase(c.getContentEncoding()))
+                        in = new GZIPInputStream(in);
+                    ByteArrayOutputStream out = new ByteArrayOutputStream();
+                    byte[] buf = new byte[8192];
+                    int n;
+                    while ((n = in.read(buf)) > 0) {
+                        out.write(buf, 0, n);
+                        if (out.size() > 1_000_000) break;
+                    }
+                    in.close();
+                    body = new String(out.toByteArray(), "UTF-8");
+                }
+                Fetcher.log("fridge " + action + " -> HTTP " + code);
+                return parseResponse(body, code);
+            }
+            throw new FridgeException("The Fridge Sheet redirected too many times.");
+        } catch (FridgeException e) {
+            throw e; // server/plain-language error, safe as-is
+        } catch (Exception e) {
+            // Network failure: its message may embed the URL (and with it
+            // the token), so replace it wholesale.
+            Fetcher.log("fridge " + action + " network error: " + e.getClass().getSimpleName());
+            throw new FridgeException("Couldn't reach the Fridge Sheet — check the phone's "
+                    + "connection and that the URL is the /exec deployment URL.");
+        } finally {
+            if (c != null) c.disconnect();
+        }
+    }
+}

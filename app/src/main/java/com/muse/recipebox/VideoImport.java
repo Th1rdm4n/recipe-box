@@ -208,7 +208,7 @@ public class VideoImport {
         for (String raw : t.split("\\n")) {
             String line = raw.trim();
             if (line.isEmpty()) continue;
-            line = line.replaceAll("^[\\p{So}•·\\-*–—>✅✔️]+\\s*", "").trim();
+            line = RecipeParser.cleanLine(line.replaceAll("^[\\p{So}]+\\s*", ""));
             if (line.isEmpty() || line.startsWith("#")) continue;
 
             Matcher ih = ING_HEADING.matcher(line);
@@ -294,14 +294,14 @@ public class VideoImport {
     }
 
     static void addUniqueIng(Recipe r, String s) {
-        s = stripHashtags(s).trim();
+        s = RecipeParser.cleanLine(stripHashtags(s));
         if (s.isEmpty() || r.ingredients.size() >= 60) return;
         for (String e : r.ingredients) if (e.equalsIgnoreCase(s)) return;
         r.ingredients.add(s);
     }
 
     static void addStep(String s, Recipe r) {
-        s = stripHashtags(s).trim();
+        s = RecipeParser.cleanStep(stripHashtags(s));
         if (s.length() < 8 || r.instructions.size() >= 40) return;
         String low = s.toLowerCase();
         if (low.contains("follow for") || low.contains("link in bio") || low.contains("full recipe on")
