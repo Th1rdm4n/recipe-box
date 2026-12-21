@@ -777,7 +777,7 @@ public class FridgeSheet {
             boolean sendBody = post;
             for (int hop = 0; hop < 6; hop++) {
                 c = (HttpURLConnection) new URL(current).openConnection();
-                c.setRequestProperty("User-Agent", "RecipeBox/1.6.1 (Android)");
+                c.setRequestProperty("User-Agent", "RecipeBox/1.7.0 (Android)");
                 c.setRequestProperty("Accept", "application/json");
                 c.setRequestProperty("Accept-Encoding", "gzip");
                 c.setConnectTimeout(12000);

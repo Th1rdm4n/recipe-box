@@ -11,16 +11,23 @@ import android.graphics.Color;
 import android.graphics.Paint;
 import android.graphics.Typeface;
 import android.graphics.drawable.GradientDrawable;
+import android.graphics.drawable.StateListDrawable;
 import android.net.Uri;
 import android.os.Bundle;
 import android.os.Handler;
 import android.os.Looper;
 import android.text.Editable;
 import android.text.InputType;
+import android.text.SpannableString;
+import android.text.Spanned;
+import android.text.TextUtils;
 import android.text.TextWatcher;
+import android.text.style.ForegroundColorSpan;
+import android.text.style.StyleSpan;
 import android.view.Gravity;
 import android.view.View;
 import android.view.ViewGroup;
+import android.view.inputmethod.EditorInfo;
 import android.widget.Button;
 import android.widget.EditText;
 import android.widget.FrameLayout;
@@ -48,10 +55,22 @@ import java.util.Locale;
 import java.util.Set;
 
 public class MainActivity extends Activity {
-    // Vintage cookbook palette (Betty Crocker red cover, cream pages, gold foil)
+    // ---- Design system (v1.7.0): refined vintage cookbook ----
+    // Palette: cover red / dark red, cream page, brown-black ink, gold foil.
+    // Contrast (WCAG, on PAGE #FFFCF2): INK 15.3:1, DARKRED 8.6:1,
+    // MUTED 6.2:1 (5.1:1 on TANLIGHT), RED 5.7:1, white on RED 5.8:1 —
+    // every text color clears AA for small text on every surface it sits
+    // on. GOLD/TAN/BORDER/HAIR are decorative only (rules, borders, dots),
+    // never text. Type scale: display 28 / card title 18 / body 16 /
+    // secondary 14 / caption 13 / section 14 condensed letterspaced.
+    // Spacing on an 8dp grid (4dp half-steps); primary buttons 52dp tall,
+    // chips and header buttons >=44dp, list rows >=48dp.
     static final int CREAM = 0xFFFFF8E7, PAGE = 0xFFFFFCF2, INK = 0xFF2B2118,
             RED = 0xFFC1272D, DARKRED = 0xFF8F1D22, GOLD = 0xFFC99700,
-            TAN = 0xFFD9B36A, TANLIGHT = 0xFFF3E5C8, CARD = 0xFFFFFCF2, MUTED = 0xFF7A6A58;
+            TAN = 0xFFD9B36A, TANLIGHT = 0xFFF3E5C8, CARD = 0xFFFFFCF2,
+            MUTED = 0xFF6E5D49, BORDER = 0xFFC8A15C, HAIR = 0xFFE7D9BC,
+            CREAMGOLD = 0xFFFFE9B8, PILLFILL = 0xFFF6D9D9,
+            SUCCESS = 0xFF4E6B2F, PRESSEDPAGE = 0xFFF7ECD2;
     // legacy names kept so flow code below reads the same; both now map to cover red
     static final int ORANGE = RED, AVOCADO = RED;
     boolean fridgeShowChecked = false; // Fridge viewer: done items hidden until asked
@@ -165,9 +184,10 @@ public class MainActivity extends Activity {
 
     void importUrl(final String url, final boolean openAfter, final String sharedText, final String sharedSubject) {
         final String platform = VideoImport.detectPlatform(url);
-        final AlertDialog dlg = new AlertDialog.Builder(this, R.style.DialogTheme)
+        final AlertDialog dlg = showDlg(new AlertDialog.Builder(this, R.style.DialogTheme)
                 .setTitle(platform.isEmpty() ? "Saving recipe…" : "Saving " + platform + " video…")
-                .setMessage(url).setCancelable(false).show();
+                .setMessage("Fetching the page and building your card…\n\n" + url)
+                .setCancelable(false));
         new Thread(new Runnable() { public void run() {
             final Recipe r;
             final boolean existed;
@@ -227,15 +247,13 @@ public class MainActivity extends Activity {
         LinearLayout root = col();
         root.setBackgroundColor(CREAM);
         root.addView(header("RECIPE BOX", true));
-        LinearLayout pad = col(); pad.setPadding(dp(16), dp(8), dp(16), dp(16));
+        LinearLayout pad = col(); pad.setPadding(dp(16), dp(12), dp(16), dp(8));
 
         EditText search = new EditText(this);
         search.setHint("Search the cookbook…");
-        search.setTypeface(serif(false));
-        search.setTextColor(INK);
-        search.setHintTextColor(MUTED);
-        search.setBackground(roundStroke(PAGE, 4, TAN, 1));
-        search.setPadding(dp(12), dp(10), dp(12), dp(10));
+        styleField(search);
+        search.setBackground(roundStroke(PAGE, 8, BORDER, 1));
+        search.setImeOptions(EditorInfo.IME_ACTION_SEARCH);
         search.setText(query);
         search.setSingleLine(true);
         search.addTextChangedListener(new TextWatcher() {
@@ -251,7 +269,7 @@ public class MainActivity extends Activity {
             c.setOnClickListener(new View.OnClickListener() { public void onClick(View v) { filter = f; showLibrary(); } });
             chips.addView(c);
         }
-        Button sortBtn = chip("Sort: " + sort, false);
+        Button sortBtn = chip("Sort · " + sort, false);
         sortBtn.setOnClickListener(new View.OnClickListener() { public void onClick(View v) {
             sort = sort.equals("Recent") ? "A-Z" : sort.equals("A-Z") ? "Most cooked" : "Recent";
             showLibrary();
@@ -263,10 +281,12 @@ public class MainActivity extends Activity {
         // each with its visible-card count, sideways-scrollable.
         HorizontalScrollView catScroll = new HorizontalScrollView(this);
         catScroll.setHorizontalScrollBarEnabled(false);
+        catScroll.setHorizontalFadingEdgeEnabled(true);
+        catScroll.setFadingEdgeLength(dp(28));
         LinearLayout catChips = row();
         for (final String cv : Categories.filterValues()) {
             String label = (Categories.ALL.equals(cv) ? "All"
-                    : Categories.UNCATEGORIZED.equals(cv) ? "Uncategorized" : cv)
+                    : Categories.UNCATEGORIZED.equals(cv) ? "Uncategorized" : cap(cv))
                     + " (" + Categories.countFor(store.recipes, cv) + ")";
             Button cc = chip(label, cv.equals(categoryFilter));
             cc.setOnClickListener(new View.OnClickListener() {
@@ -283,11 +303,16 @@ public class MainActivity extends Activity {
         addUrl.setOnClickListener(new View.OnClickListener() { public void onClick(View v) { pasteLinkDialog(); } });
         Button addManual = outlineBtn("+ Manual recipe");
         addManual.setOnClickListener(new View.OnClickListener() { public void onClick(View v) { manualDialog(null); } });
-        addRow.addView(addUrl, weight()); addRow.addView(addManual, weight());
+        addRow.addView(addUrl); addRow.addView(addManual);
+        pair(addUrl, addManual);
         pad.addView(addRow);
 
         LinearLayout syncRow = row();
-        syncStatusView = text(syncStatusText(), 13, MUTED);
+        syncRow.setGravity(Gravity.CENTER_VERTICAL);
+        syncStatusView = text("\u25cf  " + syncStatusText(), 13, MUTED);
+        syncStatusView.setMaxLines(2);
+        syncStatusView.setEllipsize(TextUtils.TruncateAt.END);
+        syncStatusView.setPadding(0, dp(4), dp(8), dp(4));
         syncStatusView.setTag("syncStatus");
         syncRow.addView(syncStatusView, weight());
         Button syncBtn = chip("↻ Sync", false);
@@ -300,6 +325,7 @@ public class MainActivity extends Activity {
         ScrollView sv = new ScrollView(this);
         LinearLayout list = col();
         list.setTag("list");
+        list.setPadding(0, dp(4), 0, dp(16));
         sv.addView(list);
         pad.addView(sv, new LinearLayout.LayoutParams(-1, 0, 1));
         root.addView(pad, new LinearLayout.LayoutParams(-1, 0, 1));
@@ -336,28 +362,45 @@ public class MainActivity extends Activity {
             Collections.sort(items, new Comparator<Recipe>() { public int compare(Recipe a, Recipe b) {
                 return b.cookedCount - a.cookedCount; }});
         if (items.isEmpty()) {
-            TextView t = text(store.visibleCount() == 0
-                    ? "No recipes yet.\n\nShare a recipe link from Chrome, TikTok, YouTube or Instagram\n→ Save to Recipe Box, or tap + Paste link."
-                    : "Nothing matches.", 16, MUTED);
-            t.setPadding(dp(8), dp(24), dp(8), dp(24));
-            list.addView(t);
+            list.addView(store.visibleCount() == 0
+                    ? emptyState("The cookbook is empty",
+                            "Share a recipe link from Chrome, TikTok, YouTube "
+                            + "or Instagram to Save to Recipe Box — or tap "
+                            + "+ Paste link above.")
+                    : emptyState("Nothing matches",
+                            "Try a different search, filter or category."));
             return;
         }
+        boolean filtered = !q.isEmpty() || !filter.equals("All")
+                || !Categories.ALL.equals(categoryFilter);
+        TextView count = text((filtered
+                ? items.size() + " of " + store.visibleCount() + " recipes"
+                : items.size() + (items.size() == 1 ? " recipe" : " recipes"))
+                .toUpperCase(Locale.US), 12, MUTED, true);
+        count.setTypeface(condensed());
+        count.setLetterSpacing(0.14f);
+        count.setPadding(dp(2), dp(4), 0, dp(2));
+        list.addView(count);
         for (final Recipe r : items) list.addView(recipeCard(r));
     }
 
     View recipeCard(final Recipe r) {
         LinearLayout card = row();
-        card.setBackground(roundStroke(PAGE, 3, TAN, 1));
-        card.setPadding(dp(10), dp(10), dp(12), dp(10));
+        card.setBackground(stateBg(roundStroke(PAGE, 10, BORDER, 1),
+                roundStroke(PRESSEDPAGE, 10, BORDER, 1)));
+        card.setElevation(dp(2));
+        card.setPadding(dp(12), dp(12), dp(14), dp(12));
         LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(-1, -2);
-        lp.setMargins(0, dp(5), 0, dp(5));
+        lp.setMargins(0, dp(4), 0, dp(4));
         card.setLayoutParams(lp);
-        // small square thumbnail in a red cover-photo frame
+        card.setContentDescription(r.title);
+        // Square thumbnail in a red cover-photo frame, corners clipped
+        // to the frame's radius so the photo can't poke past it.
         FrameLayout frame = new FrameLayout(this);
-        frame.setBackgroundColor(RED);
+        frame.setBackground(roundStroke(RED, 8, DARKRED, 1));
+        frame.setClipToOutline(true);
         frame.setPadding(dp(2), dp(2), dp(2), dp(2));
-        frame.setLayoutParams(new LinearLayout.LayoutParams(dp(80), dp(80)));
+        frame.setLayoutParams(new LinearLayout.LayoutParams(dp(84), dp(84)));
         ImageView iv = new ImageView(this);
         iv.setLayoutParams(new FrameLayout.LayoutParams(-1, -1));
         iv.setScaleType(ImageView.ScaleType.CENTER_CROP);
@@ -365,18 +408,23 @@ public class MainActivity extends Activity {
         frame.addView(iv);
         card.addView(frame);
         LinearLayout txt = col();
-        txt.setPadding(dp(12), 0, 0, 0);
-        // table-of-contents line: serif title, dotted leader, time
+        txt.setPadding(dp(14), 0, 0, 0);
+        // Table-of-contents line: display-serif title, dotted leader,
+        // total time in red. The meta line below carries only yield +
+        // rating — the time already sits at the end of the leader, so
+        // repeating "Total …" under it was pure duplication.
         LinearLayout toc = row();
         toc.setGravity(Gravity.BOTTOM);
-        TextView title = text((r.favorite ? "★ " : "") + r.title, 18, INK, true);
+        TextView title = text((r.favorite ? "\u2605 " : "") + r.title, 18, INK, true);
         title.setTypeface(display());
+        title.setLineSpacing(0, 1.08f);
         title.setMaxLines(2);
+        title.setEllipsize(TextUtils.TruncateAt.END);
         toc.addView(title, new LinearLayout.LayoutParams(0, -2, 1));
         String time = !r.totalTime.isEmpty() ? RecipeParser.normalizeTimeText(r.totalTime)
                 : !r.cookTime.isEmpty() ? RecipeParser.normalizeTimeText(r.cookTime) : "";
         if (!time.isEmpty()) {
-            TextView dots = text(" . . . . . ", 14, TAN);
+            TextView dots = text(" . . . . . ", 13, TAN);
             dots.setSingleLine(true);
             toc.addView(dots);
             TextView tv = text(time, 14, RED, true);
@@ -385,21 +433,42 @@ public class MainActivity extends Activity {
             toc.addView(tv);
         }
         txt.addView(toc);
-        String meta = r.metaLine();
-        if (!meta.isEmpty()) txt.addView(text(meta, 14, MUTED));
-        if (r.categories != null && !r.categories.isEmpty())
-            txt.addView(text("🏷 " + joinCats(r.categories), 13, RED));
+        String meta = "";
+        if (!r.yieldText.isEmpty()) meta = r.yieldText;
+        if (!r.rating.isEmpty())
+            meta += (meta.isEmpty() ? "" : "  ·  ") + "\u2605 " + r.rating;
+        if (!meta.isEmpty()) {
+            TextView mv = text(meta, 14, MUTED);
+            mv.setMaxLines(1);
+            mv.setEllipsize(TextUtils.TruncateAt.END);
+            txt.addView(mv);
+        }
+        if (r.categories != null && !r.categories.isEmpty()) {
+            TextView cv = text(joinCats(r.categories).toUpperCase(Locale.US),
+                    11, RED, true);
+            cv.setTypeface(condensed());
+            cv.setLetterSpacing(0.12f);
+            cv.setMaxLines(1);
+            cv.setEllipsize(TextUtils.TruncateAt.END);
+            txt.addView(cv);
+        }
         if (!r.summary.isEmpty()) {
             TextView sm = text(r.summary, 14, INK);
             sm.setMaxLines(2);
+            sm.setEllipsize(TextUtils.TruncateAt.END);
             txt.addView(sm);
         }
-        String sub = (r.platform.isEmpty() ? r.sourceName : "▶ " + r.platform
+        String sub = (r.platform.isEmpty() ? r.sourceName : "\u25b6 " + r.platform
                 + (r.author.isEmpty() ? "" : " · " + r.author))
                 + (r.cookedCount > 0 ? " · cooked " + r.cookedCount + "×" : "")
                 + (r.owner == null || r.owner.trim().isEmpty() ? ""
                         : " · added by " + r.owner.trim());
-        if (!sub.trim().isEmpty()) txt.addView(text(sub, 13, MUTED));
+        if (!sub.trim().isEmpty()) {
+            TextView sv2 = text(sub, 13, MUTED);
+            sv2.setMaxLines(1);
+            sv2.setEllipsize(TextUtils.TruncateAt.END);
+            txt.addView(sv2);
+        }
         card.addView(txt, weight());
         card.setOnClickListener(new View.OnClickListener() { public void onClick(View v) {
             openId = r.id; scaleFactor = 1.0; checkedIng.clear(); showDetail(r.id);
@@ -420,14 +489,16 @@ public class MainActivity extends Activity {
         root.addView(header("RECIPE CARD", false));
         ScrollView sv = new ScrollView(this);
         LinearLayout pad = col();
-        pad.setBackground(roundStroke(PAGE, 3, TAN, 1));
+        pad.setBackground(roundStroke(PAGE, 10, BORDER, 1));
+        pad.setElevation(dp(2));
         LinearLayout.LayoutParams padLp = new LinearLayout.LayoutParams(-1, -2);
-        padLp.setMargins(dp(10), dp(10), dp(10), dp(16));
+        padLp.setMargins(dp(12), dp(12), dp(12), dp(16));
         pad.setLayoutParams(padLp);
-        pad.setPadding(dp(16), dp(14), dp(16), dp(20));
+        pad.setPadding(dp(18), dp(16), dp(18), dp(20));
 
         FrameLayout heroWrap = new FrameLayout(this);
-        heroWrap.setBackgroundColor(RED);
+        heroWrap.setBackground(roundStroke(RED, 8, DARKRED, 1));
+        heroWrap.setClipToOutline(true);
         heroWrap.setPadding(dp(3), dp(3), dp(3), dp(3));
         heroWrap.setLayoutParams(new LinearLayout.LayoutParams(-1, dp(220)));
         ImageView hero = new ImageView(this);
@@ -436,10 +507,11 @@ public class MainActivity extends Activity {
         loadImage(hero, r);
         heroWrap.addView(hero);
         if (!r.platform.isEmpty()) {
-            TextView playBadge = text("▶", 44, Color.WHITE, true);
+            TextView playBadge = text("\u25b6", 32, Color.WHITE, true);
             playBadge.setGravity(Gravity.CENTER);
-            playBadge.setBackground(round(0xAA000000, 40));
-            FrameLayout.LayoutParams blp = new FrameLayout.LayoutParams(dp(76), dp(76), Gravity.CENTER);
+            playBadge.setPadding(dp(5), 0, 0, dp(2)); // optical center for the glyph
+            playBadge.setBackground(round(0x99000000, 999));
+            FrameLayout.LayoutParams blp = new FrameLayout.LayoutParams(dp(72), dp(72), Gravity.CENTER);
             playBadge.setLayoutParams(blp);
             heroWrap.addView(playBadge);
             heroWrap.setOnClickListener(new View.OnClickListener() { public void onClick(View v) { openUrl(r.sourceUrl); }});
@@ -447,37 +519,66 @@ public class MainActivity extends Activity {
         pad.addView(heroWrap);
         TextView titleV = text(r.title, 28, INK, true);
         titleV.setTypeface(display());
-        titleV.setPadding(0, dp(12), 0, dp(2));
+        titleV.setLineSpacing(0, 1.06f);
+        titleV.setPadding(0, dp(14), 0, dp(6));
         pad.addView(titleV);
         pad.addView(rule(RED, 3));
         pad.addView(rule(GOLD, 1));
         String by = (r.author.isEmpty() ? "" : "by " + r.author + " · ") + r.sourceName;
-        if (!by.trim().isEmpty()) pad.addView(text(by, 14, MUTED));
+        if (!by.trim().isEmpty()) {
+            TextView byV = text(by, 14, MUTED);
+            byV.setPadding(0, dp(6), 0, dp(2));
+            pad.addView(byV);
+        }
         if (r.owner != null && !r.owner.trim().isEmpty())
             pad.addView(text("Added by " + r.owner.trim()
                     + " · favorites, notes and cooked counts are shared",
                     13, MUTED));
-        if (!r.summary.isEmpty()) pad.addView(text(r.summary, 16, INK));
+        if (!r.summary.isEmpty()) {
+            TextView sumV = text(r.summary, 16, INK);
+            sumV.setTypeface(Typeface.create("serif", Typeface.ITALIC));
+            sumV.setPadding(0, dp(4), 0, dp(4));
+            pad.addView(sumV);
+        }
+        // metaLine already carries Total (or Prep+Cook) · yield · rating,
+        // so the second line only adds the Prep/Cook split when a Total
+        // exists — before, "Total 45 min" printed twice, stacked.
         String meta = r.metaLine();
-        if (!meta.isEmpty()) pad.addView(text(meta, 15, ORANGE, true));
-        String times = "";
-        if (!r.prepTime.isEmpty()) times += "Prep " + RecipeParser.normalizeTimeText(r.prepTime) + "  ";
-        if (!r.cookTime.isEmpty()) times += "Cook " + RecipeParser.normalizeTimeText(r.cookTime) + "  ";
-        if (!r.totalTime.isEmpty()) times += "Total " + RecipeParser.normalizeTimeText(r.totalTime);
-        if (!times.isEmpty()) pad.addView(text(times.trim(), 15, INK));
+        if (!meta.isEmpty()) {
+            TextView metaV = text(meta, 15, DARKRED, true);
+            metaV.setTypeface(condensed());
+            metaV.setLetterSpacing(0.03f);
+            metaV.setPadding(0, dp(6), 0, dp(2));
+            pad.addView(metaV);
+        }
+        if (!r.totalTime.isEmpty()
+                && (!r.prepTime.isEmpty() || !r.cookTime.isEmpty())) {
+            String times = "";
+            if (!r.prepTime.isEmpty())
+                times += "Prep " + RecipeParser.normalizeTimeText(r.prepTime);
+            if (!r.cookTime.isEmpty())
+                times += (times.isEmpty() ? "" : "  ·  ")
+                        + "Cook " + RecipeParser.normalizeTimeText(r.cookTime);
+            pad.addView(text(times, 15, INK));
+        }
         if (!r.category.isEmpty() || !r.cuisine.isEmpty())
             pad.addView(text((r.category + " " + r.cuisine).trim(), 14, MUTED));
         // Category chips (v1.6.0): tap a chip to browse that category
         // in the library; EDIT opens the multi-select picker.
         HorizontalScrollView catScroll = new HorizontalScrollView(this);
         catScroll.setHorizontalScrollBarEnabled(false);
+        catScroll.setHorizontalFadingEdgeEnabled(true);
+        catScroll.setFadingEdgeLength(dp(28));
         LinearLayout catRow = row();
         catRow.setGravity(Gravity.CENTER_VERTICAL);
         if (r.categories == null || r.categories.isEmpty()) {
-            catRow.addView(text("🏷 No categories yet", 14, MUTED));
+            TextView noCats = text("No categories yet", 14, MUTED);
+            noCats.setTypeface(Typeface.create("serif", Typeface.ITALIC));
+            noCats.setPadding(0, dp(8), dp(10), dp(8));
+            catRow.addView(noCats);
         } else {
             for (final String cat : Categories.normalize(r.categories)) {
-                Button cc = chip(cat, false);
+                Button cc = chip(cap(cat), false);
                 cc.setOnClickListener(new View.OnClickListener() {
                     public void onClick(View v) {
                         categoryFilter = cat; showLibrary();
@@ -492,7 +593,8 @@ public class MainActivity extends Activity {
         catScroll.addView(catRow);
         pad.addView(catScroll);
         if (!r.nutrition.isEmpty()) pad.addView(text(r.nutrition, 14, MUTED));
-        if (!r.parseNote.isEmpty()) pad.addView(text("⚠ " + r.parseNote, 14, ORANGE));
+        if (!r.parseNote.isEmpty())
+            pad.addView(callout("\u26a0  " + r.parseNote, DARKRED, PILLFILL));
         if (r.platform.isEmpty() && !r.sourceUrl.isEmpty()
                 && r.ingredients.isEmpty() && r.instructions.isEmpty()) {
             Button retry = bigBtn("↻  RETRY FETCH", ORANGE);
@@ -502,8 +604,7 @@ public class MainActivity extends Activity {
             pad.addView(retry);
         }
         if (!r.platform.isEmpty() && !r.sourceUrl.isEmpty()) {
-            Button play = bigBtn("▶  PLAY VIDEO on " + r.platform, ORANGE);
-            play.setTextSize(18);
+            Button play = bigBtn("\u25b6  PLAY VIDEO on " + r.platform, ORANGE);
             play.setOnClickListener(new View.OnClickListener() { public void onClick(View v) { openUrl(r.sourceUrl); }});
             pad.addView(play);
         }
@@ -520,26 +621,43 @@ public class MainActivity extends Activity {
             toast("Cooked " + r.cookedCount + "× — nice"); showDetail(r.id);
             scheduleSync(); }});
         actions.addView(fav); actions.addView(cooked);
+        pair(fav, cooked);
         pad.addView(actions);
 
         pad.addView(section("INGREDIENTS"));
         LinearLayout scaler = row();
-        scaler.addView(text("Scale: ", 15, INK, true));
+        scaler.setGravity(Gravity.CENTER_VERTICAL);
+        TextView scaleLabelV = text("SCALE", 13, DARKRED, true);
+        scaleLabelV.setTypeface(condensed());
+        scaleLabelV.setLetterSpacing(0.14f);
+        scaleLabelV.setPadding(0, 0, dp(10), 0);
+        scaler.addView(scaleLabelV);
         final double[] factors = {0.5, 1, 2, 3};
         final String[] labels = {"½×", "1×", "2×", "3×"};
         for (int i = 0; i < factors.length; i++) {
             final double f = factors[i];
             Button b = chip(labels[i], scaleFactor == f);
+            b.setContentDescription("Scale ingredients " + labels[i]);
             b.setOnClickListener(new View.OnClickListener() { public void onClick(View v) {
                 scaleFactor = f; showDetail(r.id); }});
+            LinearLayout.LayoutParams blp2 = new LinearLayout.LayoutParams(0, -2, 1);
+            blp2.setMargins(0, dp(4), i == factors.length - 1 ? 0 : dp(6), dp(4));
+            b.setLayoutParams(blp2);
             scaler.addView(b);
         }
         pad.addView(scaler);
-        if (r.ingredients.isEmpty()) pad.addView(text("No ingredients parsed.", 15, MUTED));
+        if (r.ingredients.isEmpty()) {
+            TextView none = text("No ingredients parsed.", 15, MUTED);
+            none.setTypeface(Typeface.create("serif", Typeface.ITALIC));
+            pad.addView(none);
+        }
         for (int i = 0; i < r.ingredients.size(); i++) {
             final int idx = i;
             final TextView t = text("", 16, INK);
-            t.setPadding(dp(4), dp(7), dp(4), dp(7));
+            t.setMinHeight(dp(48));
+            t.setGravity(Gravity.CENTER_VERTICAL);
+            t.setPadding(dp(8), dp(8), dp(8), dp(8));
+            t.setBackground(stateBg(round(0x00000000, 6), round(PRESSEDPAGE, 6)));
             renderIngredientRow(t, r, idx);
             t.setOnClickListener(new View.OnClickListener() { public void onClick(View v) {
                 // v1.6.0 scroll fix: this used to call showDetail(),
@@ -552,15 +670,25 @@ public class MainActivity extends Activity {
                 renderIngredientRow(t, r, idx);
             }});
             pad.addView(t);
+            if (i < r.ingredients.size() - 1) {
+                View hair = hairline();
+                LinearLayout.LayoutParams hlp =
+                        (LinearLayout.LayoutParams) hair.getLayoutParams();
+                hlp.setMargins(dp(8), 0, 0, 0);
+                pad.addView(hair);
+            }
         }
 
         // Fridge Sheet actions (optional connection; see fridgeSettingsDialog)
         if (r.ingredients.isEmpty()) {
-            Button shopOff = bigBtn("ADD TO SHOPPING LIST", 0xFFB9A88F);
+            Button shopOff = bigBtn("ADD TO SHOPPING LIST", RED);
             shopOff.setEnabled(false);
+            shopOff.setElevation(0);
+            shopOff.setTextColor(MUTED);
+            shopOff.setBackground(roundStroke(TANLIGHT, 8, TAN, 1));
             pad.addView(shopOff);
             pad.addView(text("No ingredients on this card, so there's nothing to add — "
-                    + "add ingredients via Edit below and this button turns on.", 14, MUTED));
+                    + "add ingredients via Edit below and this button turns on.", 13, MUTED));
         } else {
             Button shop = bigBtn("ADD TO SHOPPING LIST", AVOCADO);
             shop.setOnClickListener(new View.OnClickListener() { public void onClick(View v) { addToShoppingDialog(r); }});
@@ -571,14 +699,32 @@ public class MainActivity extends Activity {
         pad.addView(plan);
 
         pad.addView(section("INSTRUCTIONS"));
-        if (r.instructions.isEmpty()) pad.addView(text("No instructions parsed.", 15, MUTED));
+        if (r.instructions.isEmpty()) {
+            TextView none2 = text("No instructions parsed.", 15, MUTED);
+            none2.setTypeface(Typeface.create("serif", Typeface.ITALIC));
+            pad.addView(none2);
+        }
         int step = 1;
         for (String s : r.instructions) {
             if (s.startsWith("—")) {
-                pad.addView(text(s, 16, ORANGE, true));
+                TextView head = text(s, 15, RED, true);
+                head.setTypeface(condensed());
+                head.setLetterSpacing(0.1f);
+                head.setPadding(0, dp(14), 0, dp(2));
+                pad.addView(head);
             } else {
-                TextView t = text(step + ".  " + RecipeParser.cleanStep(s), 16, INK);
-                t.setPadding(dp(4), dp(6), dp(4), dp(6));
+                // Step number in dark-red bold, body in ink — the eye
+                // finds its place again after looking away mid-cook.
+                String num = step + ".  ";
+                SpannableString ss = new SpannableString(
+                        num + RecipeParser.cleanStep(s));
+                ss.setSpan(new ForegroundColorSpan(DARKRED), 0, num.length(),
+                        Spanned.SPAN_EXCLUSIVE_EXCLUSIVE);
+                ss.setSpan(new StyleSpan(Typeface.BOLD), 0, num.length(),
+                        Spanned.SPAN_EXCLUSIVE_EXCLUSIVE);
+                TextView t = text("", 16, INK);
+                t.setText(ss);
+                t.setPadding(dp(4), dp(7), dp(4), dp(7));
                 pad.addView(t);
                 step++;
             }
@@ -586,14 +732,14 @@ public class MainActivity extends Activity {
 
         pad.addView(section("NOTES"));
         final EditText notes = new EditText(this);
-        notes.setTypeface(serif(false));
-        notes.setTextColor(INK);
-        notes.setHintTextColor(MUTED);
-        notes.setBackground(roundStroke(CREAM, 4, TAN, 1));
-        notes.setPadding(dp(10), dp(8), dp(10), dp(8));
+        styleField(notes);
         notes.setText(r.notes);
         notes.setHint("Your tweaks, substitutions, verdict…");
-        notes.setMinLines(2);
+        notes.setMinLines(3);
+        notes.setGravity(Gravity.TOP);
+        notes.setInputType(InputType.TYPE_CLASS_TEXT
+                | InputType.TYPE_TEXT_FLAG_MULTI_LINE
+                | InputType.TYPE_TEXT_FLAG_CAP_SENTENCES);
         pad.addView(notes);
         Button saveNotes = outlineBtn("Save notes");
         saveNotes.setOnClickListener(new View.OnClickListener() { public void onClick(View v) {
@@ -616,44 +762,57 @@ public class MainActivity extends Activity {
             startActivity(Intent.createChooser(i, "Share recipe"));
         }});
         row2.addView(share, weight());
+        if (row2.getChildCount() == 2)
+            pair(row2.getChildAt(0), row2.getChildAt(1));
         pad.addView(row2);
 
         LinearLayout row3 = row();
-        Button edit = chip("Edit", false);
+        Button edit = outlineBtn("\u270e  Edit");
         edit.setOnClickListener(new View.OnClickListener() { public void onClick(View v) { manualDialog(r); }});
-        Button del = chip("Delete", false);
+        Button del = dangerBtn("Delete");
         // Delete is owner-only (enforced again server-side). Non-owners
         // get a disabled button plus the reason, naming the owner.
         final boolean canDelete = SyncMerge.canDelete(r, yourName());
         del.setEnabled(canDelete);
-        if (!canDelete) del.setAlpha(0.45f);
+        if (!canDelete) {
+            del.setTextColor(MUTED);
+            del.setBackground(roundStroke(TANLIGHT, 8, TAN, 1));
+        }
         del.setOnClickListener(new View.OnClickListener() { public void onClick(View v) {
             if (!SyncMerge.canDelete(r, yourName())) {
-                toast(SyncMerge.deleteBlockedMessage(r, yourName()));
+                toastLong(SyncMerge.deleteBlockedMessage(r, yourName()));
                 return;
             }
-            new AlertDialog.Builder(MainActivity.this, R.style.DialogTheme).setTitle("Delete recipe?")
+            showDangerDlg(new AlertDialog.Builder(MainActivity.this, R.style.DialogTheme).setTitle("Delete recipe?")
                 .setMessage(r.title + "\n\nIt will be deleted from the shared "
                         + "cookbook for everyone.")
                 .setPositiveButton("Delete", new android.content.DialogInterface.OnClickListener() {
                     public void onClick(android.content.DialogInterface d, int w) {
                         store.delete(r.id); showLibrary(); toast("Deleted");
                         scheduleSync(); }})
-                .setNegativeButton("Cancel", null).show();
+                .setNegativeButton("Cancel", null));
         }});
         row3.addView(edit); row3.addView(del);
+        pair(edit, del);
         pad.addView(row3);
-        if (!canDelete)
-            pad.addView(text(SyncMerge.deleteBlockedMessage(r, yourName()),
-                    13, MUTED));
+        if (!canDelete) {
+            TextView blocked = text(SyncMerge.deleteBlockedMessage(r, yourName()),
+                    13, MUTED);
+            blocked.setTypeface(Typeface.create("serif", Typeface.ITALIC));
+            pad.addView(blocked);
+        }
         if (r.lastCooked > 0)
             pad.addView(text("Last cooked " + new SimpleDateFormat("MMM d, yyyy", Locale.US).format(new Date(r.lastCooked)), 13, MUTED));
-        pad.addView(rule(TAN, 1));
+        TextView orn = text("\u2726  \u2726  \u2726", 12, GOLD);
+        orn.setGravity(Gravity.CENTER);
+        orn.setPadding(0, dp(20), 0, dp(8));
+        pad.addView(orn);
+        pad.addView(rule(BORDER, 1));
         TextView footer = text("— " + (r.sourceName.isEmpty() ? "Recipe Box" : r.sourceName)
                 + " · from the Recipe Box Cookbook —", 13, MUTED);
         footer.setTypeface(Typeface.create("serif", Typeface.ITALIC));
         footer.setGravity(Gravity.CENTER);
-        footer.setPadding(0, dp(8), 0, 0);
+        footer.setPadding(0, dp(10), 0, dp(2));
         pad.addView(footer);
 
         sv.addView(pad);
@@ -669,9 +828,10 @@ public class MainActivity extends Activity {
     /** Ingredient row render, in place (v1.6.0 scroll fix). */
     void renderIngredientRow(TextView t, Recipe r, int idx) {
         boolean checked = checkedIng.contains(idx);
-        t.setText((checked ? "☑ " : "☐ ")
-                + Scaler.scale(RecipeParser.cleanLine(
-                        r.ingredients.get(idx)), scaleFactor));
+        String line = Scaler.scale(RecipeParser.cleanLine(
+                r.ingredients.get(idx)), scaleFactor);
+        t.setText((checked ? "\u2611  " : "\u2610  ") + line);
+        t.setContentDescription((checked ? "Checked: " : "Unchecked: ") + line);
         t.setTextColor(checked ? MUTED : INK);
         t.setPaintFlags(checked
                 ? t.getPaintFlags() | Paint.STRIKE_THRU_TEXT_FLAG
@@ -686,7 +846,12 @@ public class MainActivity extends Activity {
             final Set<String> selected = new HashSet<String>(
                     Categories.normalize(r.categories));
             LinearLayout form = col();
-            form.setPadding(dp(16), dp(8), dp(16), dp(8));
+            form.setPadding(dp(20), dp(10), dp(20), dp(14));
+            TextView catSub = text(r.title, 15, INK, true);
+            catSub.setTypeface(display());
+            catSub.setMaxLines(2);
+            catSub.setEllipsize(TextUtils.TruncateAt.END);
+            form.addView(catSub);
             form.addView(text("Tap to toggle. A recipe can be in several "
                     + "categories at once. Your picks win over the "
                     + "auto-suggestions.", 14, MUTED));
@@ -705,7 +870,10 @@ public class MainActivity extends Activity {
                         styleCategoryChip(b, id, selected.contains(id));
                     }});
                 buttons.add(b);
-                gridRow.addView(b, weight());
+                LinearLayout.LayoutParams glp = new LinearLayout.LayoutParams(0, -2, 1);
+                glp.setMargins(0, dp(4), i % 2 == 0 ? dp(6) : 0, dp(4));
+                b.setLayoutParams(glp);
+                gridRow.addView(b);
             }
             form.addView(grid);
             Button suggest = outlineBtn("Use auto-suggestions");
@@ -720,8 +888,8 @@ public class MainActivity extends Activity {
                 }});
             form.addView(suggest);
             ScrollView sv = new ScrollView(this); sv.addView(form);
-            new AlertDialog.Builder(this, R.style.DialogTheme)
-                    .setTitle("Categories — " + r.title)
+            showDlg(new AlertDialog.Builder(this, R.style.DialogTheme)
+                    .setTitle("Categories")
                     .setView(sv)
                     .setPositiveButton("Save", new DialogInterface.OnClickListener() {
                         public void onClick(DialogInterface d, int w) {
@@ -737,22 +905,16 @@ public class MainActivity extends Activity {
                             showDetail(r.id); // scroll preserved
                             scheduleSync();
                         }})
-                    .setNegativeButton("Cancel", null).show();
+                    .setNegativeButton("Cancel", null));
         } catch (Exception e) {
             Fetcher.log("category picker error: " + e);
-            toast("Couldn't open categories: " + e.getMessage());
+            toastLong("Couldn't open categories: " + e.getMessage());
         }
     }
 
     void styleCategoryChip(Button b, String label, boolean active) {
-        b.setText((active ? "☑ " : "☐ ") + label);
-        b.setTextColor(active ? Color.WHITE : DARKRED);
-        GradientDrawable g = new GradientDrawable();
-        g.setColor(active ? RED : TANLIGHT);
-        float rad = dp(8);
-        g.setCornerRadii(new float[]{rad, rad, rad, rad, 0, 0, 0, 0});
-        g.setStroke(Math.max(1, dp(1)), active ? DARKRED : TAN);
-        b.setBackground(g);
+        b.setText((active ? "\u2611  " : "\u2610  ") + cap(label));
+        styleChip(b, active);
     }
 
     @Override public void onBackPressed() {
@@ -774,18 +936,18 @@ public class MainActivity extends Activity {
     boolean fridgeConfigured() { return FridgeSheet.isConfigured(fridgeUrl(), fridgeToken()); }
 
     AlertDialog progressDialog(String title, String msg) {
-        return new AlertDialog.Builder(this, R.style.DialogTheme).setTitle(title).setMessage(msg)
-                .setCancelable(false).show();
+        return showDlg(new AlertDialog.Builder(this, R.style.DialogTheme).setTitle(title).setMessage(msg)
+                .setCancelable(false));
     }
 
     void resultDialog(String title, String msg) {
         if (isFinishing()) return;
-        new AlertDialog.Builder(this, R.style.DialogTheme).setTitle(title).setMessage(msg)
-                .setPositiveButton("OK", null).show();
+        showDlg(new AlertDialog.Builder(this, R.style.DialogTheme).setTitle(title).setMessage(msg)
+                .setPositiveButton("OK", null));
     }
 
     void notConfiguredDialog(final String what) {
-        new AlertDialog.Builder(this, R.style.DialogTheme)
+        showDlg(new AlertDialog.Builder(this, R.style.DialogTheme)
                 .setTitle("Fridge Sheet not connected")
                 .setMessage(what + " needs the optional Fridge Sheet connection — the same "
                         + "Apps Script URL and token you entered in Fridge Hub Settings on "
@@ -794,41 +956,44 @@ public class MainActivity extends Activity {
                         + "everyone with the Sheet sees.")
                 .setPositiveButton("Open Fridge settings", new DialogInterface.OnClickListener() {
                     public void onClick(DialogInterface d, int w) { fridgeSettingsDialog(); }})
-                .setNegativeButton("Not now", null).show();
+                .setNegativeButton("Not now", null));
     }
 
     void fridgeSettingsDialog() {
         LinearLayout form = col();
-        form.setPadding(dp(16), dp(8), dp(16), dp(8));
+        form.setPadding(dp(20), dp(10), dp(20), dp(14));
         form.addView(text("Optional. Paste the same Apps Script /exec URL and token you "
                 + "put in Fridge Hub Settings on the fridge tablet. Then a recipe card can "
                 + "send its ingredients to the shared shopping list and put itself on the "
                 + "dinner plan. Recipe Box works fully without this.", 15, INK));
-        form.addView(text("Apps Script URL", 14, MUTED, true));
+        form.addView(fieldLabel("Apps Script URL"));
         final EditText urlIn = new EditText(this);
         urlIn.setHint("https://script.google.com/macros/s/…/exec");
+        styleField(urlIn);
         urlIn.setSingleLine(true);
         urlIn.setText(fridgeUrl());
         form.addView(urlIn);
-        form.addView(text("Token (same secret word as Fridge Hub)", 14, MUTED, true));
+        form.addView(fieldLabel("Token (same secret word as Fridge Hub)"));
         final EditText tokenIn = new EditText(this);
         tokenIn.setHint("your secret word");
+        styleField(tokenIn);
         tokenIn.setSingleLine(true);
         tokenIn.setInputType(InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_VARIATION_PASSWORD);
         tokenIn.setText(fridgeToken());
         form.addView(tokenIn);
-        final TextView status = text(fridgeConfigured()
+        final TextView status = callout(fridgeConfigured()
                 ? "Connected settings are saved on this phone. TEST CONNECTION re-checks them."
-                : "Not connected yet.", 14, MUTED);
+                : "Not connected yet.", MUTED, TANLIGHT);
         form.addView(status);
 
         LinearLayout row = row();
         Button test = bigBtn("TEST CONNECTION", ORANGE);
         Button save = outlineBtn("SAVE");
-        row.addView(test, weight()); row.addView(save, weight());
+        row.addView(test); row.addView(save);
+        pair(test, save);
         form.addView(row);
         if (fridgeConfigured() || !fridgeUrl().isEmpty()) {
-            Button clear = chip("Disconnect (forget URL + token)", false);
+            Button clear = dangerBtn("Disconnect (forget URL + token)");
             clear.setOnClickListener(new View.OnClickListener() { public void onClick(View v) {
                 fridgePrefs().edit().remove("fridge_url").remove("fridge_token").apply();
                 urlIn.setText(""); tokenIn.setText("");
@@ -845,7 +1010,7 @@ public class MainActivity extends Activity {
                 url = FridgeSheet.normalizeUrl(urlIn.getText().toString());
                 if (token.isEmpty()) throw new Exception("Enter the token too — the same secret word as in Fridge Hub Settings");
             } catch (Exception e) {
-                status.setText(e.getMessage()); status.setTextColor(ORANGE); return;
+                status.setText(e.getMessage()); status.setTextColor(DARKRED); return;
             }
             status.setText("Testing connection…"); status.setTextColor(MUTED);
             new Thread(new Runnable() { public void run() {
@@ -864,7 +1029,7 @@ public class MainActivity extends Activity {
                                 + " shopping item(s) on the list (" + data.uncheckedCount()
                                 + " still to buy), dinner planned for " + data.dinnerDaysSet()
                                 + " of 7 days. Settings saved.");
-                        status.setTextColor(0xFF4E6B2F);
+                        status.setTextColor(SUCCESS);
                         maybeSync("connected", true);
                     }});
                 } catch (final Exception e) {
@@ -873,7 +1038,7 @@ public class MainActivity extends Activity {
                         status.setText("Couldn't connect: " + e.getMessage()
                                 + "\nNothing was saved — fix it and test again, or tap SAVE "
                                 + "to keep what you typed.");
-                        status.setTextColor(ORANGE);
+                        status.setTextColor(DARKRED);
                     }});
                 }
             }}).start();
@@ -895,17 +1060,17 @@ public class MainActivity extends Activity {
                         .putString("fridge_token", token).apply();
                 urlIn.setText(url);
                 status.setText("Saved. Tap TEST CONNECTION to verify it reaches the Sheet.");
-                status.setTextColor(0xFF4E6B2F);
+                status.setTextColor(SUCCESS);
                 toast("Fridge settings saved");
                 maybeSync("connected", true);
             } catch (Exception e) {
-                status.setText(e.getMessage()); status.setTextColor(ORANGE);
+                status.setText(e.getMessage()); status.setTextColor(DARKRED);
             }
         }});
 
         ScrollView sv = new ScrollView(this); sv.addView(form);
-        new AlertDialog.Builder(this, R.style.DialogTheme).setTitle("Fridge Sheet connection").setView(sv)
-                .setNegativeButton("Close", null).show();
+        showDlg(new AlertDialog.Builder(this, R.style.DialogTheme).setTitle("Fridge Sheet connection").setView(sv)
+                .setNegativeButton("Close", null));
     }
 
     String scaleLabel() {
@@ -919,7 +1084,7 @@ public class MainActivity extends Activity {
         try { addToShoppingDialogInner(r); }
         catch (Exception e) {
             Fetcher.log("shopping dialog error: " + e);
-            toast("Couldn't open shopping list picker: " + e.getMessage());
+            toastLong("Couldn't open shopping list picker: " + e.getMessage());
         }
     }
 
@@ -943,16 +1108,19 @@ public class MainActivity extends Activity {
         final AlertDialog[] dlgRef = new AlertDialog[1];
 
         LinearLayout form = col();
-        form.setPadding(dp(16), dp(8), dp(16), dp(8));
+        form.setPadding(dp(20), dp(10), dp(20), dp(14));
         form.addView(text("Tap the ingredients you need — only checked items "
                 + "are added. Nothing is selected yet. Items already on the "
                 + "fridge list are skipped automatically.", 15, INK));
-        final TextView count = text("", 15, RED, true);
+        final TextView count = text("", 15, DARKRED, true);
+        count.setTypeface(condensed());
+        count.setLetterSpacing(0.05f);
         form.addView(count);
         LinearLayout selRow = row();
         Button all = chip("Select all", false);
         Button none = chip("Select none", false);
         selRow.addView(all); selRow.addView(none);
+        pair(all, none);
         form.addView(selRow);
 
         final List<TextView> rows = new ArrayList<TextView>();
@@ -971,7 +1139,9 @@ public class MainActivity extends Activity {
             final TextView rowV = new TextView(this);
             rowV.setTextSize(16);
             rowV.setTypeface(serif(false));
-            rowV.setPadding(dp(10), dp(10), dp(10), dp(10));
+            rowV.setMinHeight(dp(52));
+            rowV.setGravity(Gravity.CENTER_VERTICAL);
+            rowV.setPadding(dp(12), dp(10), dp(12), dp(10));
             LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(-1, -2);
             lp.setMargins(0, dp(3), 0, dp(3));
             rowV.setLayoutParams(lp);
@@ -998,7 +1168,7 @@ public class MainActivity extends Activity {
         }});
 
         ScrollView sv = new ScrollView(this); sv.addView(form);
-        dlgRef[0] = new AlertDialog.Builder(this, R.style.DialogTheme)
+        dlgRef[0] = showDlg(new AlertDialog.Builder(this, R.style.DialogTheme)
                 .setTitle("Add to shopping list" + (scaleFactor == 1.0 ? "" : " (" + scaleLabel() + ")"))
                 .setView(sv)
                 .setPositiveButton(FridgeSheet.addButtonText(checked),
@@ -1010,14 +1180,20 @@ public class MainActivity extends Activity {
                         if (selected.isEmpty()) toast("Nothing checked — nothing added");
                         else runAddToShopping(selected);
                     }})
-                .setNegativeButton("Cancel", null).show();
+                .setNegativeButton("Cancel", null));
         refresh.run(); // count + ADD 0 disabled from the first frame
     }
 
     void renderShopRow(TextView rowV, String item, boolean on) {
-        rowV.setText((on ? "☑  " : "☐  ") + item);
-        rowV.setTextColor(on ? INK : MUTED);
-        rowV.setBackground(roundStroke(on ? TANLIGHT : PAGE, 4, on ? GOLD : TAN, 1));
+        // Unchecked stays full ink: muted read as "disabled", which is
+        // the opposite of "tap me". Selection shows in the checkbox,
+        // the tan fill and the gold border.
+        rowV.setText((on ? "\u2611  " : "\u2610  ") + item);
+        rowV.setTextColor(INK);
+        rowV.setContentDescription((on ? "Checked: " : "Unchecked: ") + item);
+        rowV.setBackground(stateBg(
+                roundStroke(on ? TANLIGHT : PAGE, 8, on ? GOLD : BORDER, 1),
+                roundStroke(PRESSEDPAGE, 8, GOLD, 1)));
     }
 
     String shopCountText(boolean[] checked, int total) {
@@ -1091,13 +1267,37 @@ public class MainActivity extends Activity {
     void planDinnerDialog(final Recipe r) {
         if (!fridgeConfigured()) { notConfiguredDialog("Planning dinner"); return; }
         if (r.title == null || r.title.trim().isEmpty()) { toast("This card has no title to plan"); return; }
-        new AlertDialog.Builder(this, R.style.DialogTheme)
-                .setTitle("Plan dinner — which day?")
-                .setItems(FridgeSheet.DAY_NAMES, new DialogInterface.OnClickListener() {
-                    public void onClick(DialogInterface d, int which) {
-                        fetchAndPlanDinner(r, which);
-                    }})
-                .setNegativeButton("Cancel", null).show();
+        try {
+            // Custom day list instead of stock setItems rows: same seven
+            // days, same fetchAndPlanDinner path, but cookbook-styled
+            // 52dp buttons with the recipe named up top.
+            LinearLayout form = col();
+            form.setPadding(dp(20), dp(6), dp(20), dp(14));
+            TextView sub = text(r.title.trim(), 15, MUTED);
+            sub.setTypeface(Typeface.create("serif", Typeface.ITALIC));
+            sub.setMaxLines(2);
+            sub.setEllipsize(TextUtils.TruncateAt.END);
+            form.addView(sub);
+            final AlertDialog[] dlgRef = new AlertDialog[1];
+            for (int i = 0; i < FridgeSheet.DAY_NAMES.length; i++) {
+                final int dayIdx = i;
+                Button day = outlineBtn(FridgeSheet.DAY_NAMES[i]);
+                day.setOnClickListener(new View.OnClickListener() {
+                    public void onClick(View v) {
+                        if (dlgRef[0] != null) dlgRef[0].dismiss();
+                        fetchAndPlanDinner(r, dayIdx);
+                    }});
+                form.addView(day);
+            }
+            ScrollView sv = new ScrollView(this); sv.addView(form);
+            dlgRef[0] = showDlg(new AlertDialog.Builder(this, R.style.DialogTheme)
+                    .setTitle("Plan dinner — which day?")
+                    .setView(sv)
+                    .setNegativeButton("Cancel", null));
+        } catch (Exception e) {
+            Fetcher.log("plan dinner dialog error: " + e);
+            toastLong("Couldn't open dinner planner: " + e.getMessage());
+        }
     }
 
     void fetchAndPlanDinner(final Recipe r, final int dayIdx) {
@@ -1128,10 +1328,10 @@ public class MainActivity extends Activity {
                             .append(" already has:\n");
                     for (FridgeSheet.DinnerEntry e : existing)
                         msg.append("• ").append(e.name)
-                                .append(e.linked() ? " 📖" : "").append("\n");
+                                .append(e.linked() ? "  \u203a" : "").append("\n");
                     msg.append("\nAdd \"").append(title)
                             .append("\" to the day, or replace everything?");
-                    new AlertDialog.Builder(MainActivity.this, R.style.DialogTheme)
+                    showDlg(new AlertDialog.Builder(MainActivity.this, R.style.DialogTheme)
                             .setTitle(FridgeSheet.DAY_NAMES[dayIdx] + " already planned")
                             .setMessage(msg.toString())
                             .setPositiveButton("ADD TO DAY", new DialogInterface.OnClickListener() {
@@ -1150,7 +1350,7 @@ public class MainActivity extends Activity {
                                     doWriteDinner(r, dayIdx,
                                             FridgeSheet.replaceEntries(entry), null);
                                 }})
-                            .setNegativeButton("CANCEL", null).show();
+                            .setNegativeButton("CANCEL", null));
                 }});
             } catch (final Exception e) {
                 ui.post(new Runnable() { public void run() {
@@ -1229,56 +1429,92 @@ public class MainActivity extends Activity {
 
     // ---------- dialogs ----------
     void pasteLinkDialog() {
-        final EditText in = new EditText(this);
-        in.setHint("https://…");
-        new AlertDialog.Builder(this, R.style.DialogTheme).setTitle("Save recipe from link").setView(in)
-            .setPositiveButton("Save", new android.content.DialogInterface.OnClickListener() {
-                public void onClick(android.content.DialogInterface d, int w) {
-                    String url = RecipeParser.extractUrl(in.getText().toString());
-                    if (url.isEmpty()) toast("That doesn't look like a link");
-                    else importUrl(url, true, "");
-                }})
-            .setNegativeButton("Cancel", null).show();
+        try {
+            LinearLayout form = col();
+            form.setPadding(dp(20), dp(10), dp(20), dp(14));
+            form.addView(text("Paste a recipe or video link and it becomes "
+                    + "a card in the cookbook.", 15, INK));
+            final EditText in = new EditText(this);
+            in.setHint("https://…");
+            styleField(in);
+            in.setSingleLine(true);
+            in.setInputType(InputType.TYPE_CLASS_TEXT
+                    | InputType.TYPE_TEXT_VARIATION_URI);
+            form.addView(in);
+            showDlg(new AlertDialog.Builder(this, R.style.DialogTheme)
+                .setTitle("Save recipe from link").setView(form)
+                .setPositiveButton("Save", new android.content.DialogInterface.OnClickListener() {
+                    public void onClick(android.content.DialogInterface d, int w) {
+                        String url = RecipeParser.extractUrl(in.getText().toString());
+                        if (url.isEmpty()) toast("That doesn't look like a link");
+                        else importUrl(url, true, "");
+                    }})
+                .setNegativeButton("Cancel", null));
+        } catch (Exception e) {
+            Fetcher.log("paste link dialog error: " + e);
+            toastLong("Couldn't open paste-link: " + e.getMessage());
+        }
     }
 
     void manualDialog(final Recipe existing) {
-        LinearLayout form = col();
-        form.setPadding(dp(16), dp(8), dp(16), dp(8));
-        final EditText title = field(form, "Title", existing == null ? "" : existing.title);
-        final EditText ing = field(form, "Ingredients (one per line)",
-                existing == null ? "" : joinLines(existing.ingredients));
-        ing.setMinLines(5);
-        final EditText ins = field(form, "Instructions (one step per line)",
-                existing == null ? "" : joinLines(existing.instructions));
-        ins.setMinLines(5);
-        final EditText src = field(form, "Source link (optional)",
-                existing == null ? "" : existing.sourceUrl);
-        ScrollView sv = new ScrollView(this); sv.addView(form);
-        new AlertDialog.Builder(this, R.style.DialogTheme)
-            .setTitle(existing == null ? "Manual recipe" : "Edit recipe").setView(sv)
-            .setPositiveButton("Save", new android.content.DialogInterface.OnClickListener() {
-                public void onClick(android.content.DialogInterface d, int w) {
-                    Recipe r = existing == null ? new Recipe() : existing;
-                    r.title = title.getText().toString().trim();
-                    if (r.title.isEmpty()) r.title = "Untitled recipe";
-                    r.ingredients = splitLines(ing.getText().toString());
-                    r.instructions = splitLines(ins.getText().toString());
-                    r.sourceUrl = src.getText().toString().trim();
-                    String plat = VideoImport.detectPlatform(r.sourceUrl);
-                    if (!plat.isEmpty()) r.platform = plat;
-                    r.sourceName = r.platform.isEmpty() ? RecipeParser.hostOf(r.sourceUrl) : r.platform;
-                    r.summary = RecipeParser.summarize(r);
-                    store.currentOwner = yourName();
-                    store.addOrUpdate(r);
-                    openId = r.id; showDetail(r.id);
-                    scheduleSync();
-                }})
-            .setNegativeButton("Cancel", null).show();
+        try {
+            LinearLayout form = col();
+            form.setPadding(dp(20), dp(6), dp(20), dp(14));
+            final EditText title = field(form, "Title", "Recipe title",
+                    existing == null ? "" : existing.title);
+            title.setSingleLine(true);
+            final EditText ing = field(form, "Ingredients", "One per line",
+                    existing == null ? "" : joinLines(existing.ingredients));
+            ing.setMinLines(5);
+            ing.setInputType(InputType.TYPE_CLASS_TEXT
+                    | InputType.TYPE_TEXT_FLAG_MULTI_LINE
+                    | InputType.TYPE_TEXT_FLAG_CAP_SENTENCES);
+            final EditText ins = field(form, "Instructions", "One step per line",
+                    existing == null ? "" : joinLines(existing.instructions));
+            ins.setMinLines(5);
+            ins.setInputType(InputType.TYPE_CLASS_TEXT
+                    | InputType.TYPE_TEXT_FLAG_MULTI_LINE
+                    | InputType.TYPE_TEXT_FLAG_CAP_SENTENCES);
+            final EditText src = field(form, "Source link (optional)", "https://…",
+                    existing == null ? "" : existing.sourceUrl);
+            src.setSingleLine(true);
+            ScrollView sv = new ScrollView(this); sv.addView(form);
+            showDlg(new AlertDialog.Builder(this, R.style.DialogTheme)
+                .setTitle(existing == null ? "Manual recipe" : "Edit recipe").setView(sv)
+                .setPositiveButton("Save", new android.content.DialogInterface.OnClickListener() {
+                    public void onClick(android.content.DialogInterface d, int w) {
+                        Recipe r = existing == null ? new Recipe() : existing;
+                        r.title = title.getText().toString().trim();
+                        if (r.title.isEmpty()) r.title = "Untitled recipe";
+                        r.ingredients = splitLines(ing.getText().toString());
+                        r.instructions = splitLines(ins.getText().toString());
+                        r.sourceUrl = src.getText().toString().trim();
+                        String plat = VideoImport.detectPlatform(r.sourceUrl);
+                        if (!plat.isEmpty()) r.platform = plat;
+                        r.sourceName = r.platform.isEmpty() ? RecipeParser.hostOf(r.sourceUrl) : r.platform;
+                        r.summary = RecipeParser.summarize(r);
+                        store.currentOwner = yourName();
+                        store.addOrUpdate(r);
+                        openId = r.id; showDetail(r.id);
+                        scheduleSync();
+                    }})
+                .setNegativeButton("Cancel", null));
+        } catch (Exception e) {
+            Fetcher.log("manual dialog error: " + e);
+            toastLong("Couldn't open recipe editor: " + e.getMessage());
+        }
     }
 
-    EditText field(LinearLayout parent, String hint, String value) {
+    /** Labelled, styled form field (label above, hint inside). */
+    EditText field(LinearLayout parent, String label, String hint, String value) {
+        parent.addView(fieldLabel(label));
         EditText e = new EditText(this);
-        e.setHint(hint); e.setText(value);
+        e.setHint(hint);
+        styleField(e);
+        e.setText(value);
+        e.setGravity(Gravity.TOP);
+        e.setInputType(InputType.TYPE_CLASS_TEXT
+                | InputType.TYPE_TEXT_FLAG_CAP_SENTENCES);
         parent.addView(e);
         return e;
     }
@@ -1317,65 +1553,88 @@ public class MainActivity extends Activity {
 
     // ---------- ui helpers ----------
     LinearLayout header(String title, boolean library) {
-        // Red cookbook-cover band: white script title + bold condensed subtitle.
-        // Second row (v1.4.4): "Fridge list" (the Sheet dinner/shopping viewer)
-        // and the filled "FRIDGE HUB" button that launches the Fridge Hub app,
-        // so Kelly can pull the Duet off the fridge to cook and get back to the
-        // calendar in one tap. A second row keeps both labels readable on a
-        // phone in portrait as well as the Duet in landscape. The recipe card
-        // gets FRIDGE HUB too — that's the screen she's cooking from.
+        // Red cookbook-cover band: white script title + letterspaced
+        // condensed subtitle, gold foil rule along the bottom edge.
+        // Second row (v1.4.4): "Fridge list" (the Sheet dinner/shopping
+        // viewer) and the filled "FRIDGE HUB" button that launches the
+        // Fridge Hub app, so Kelly can pull the Duet off the fridge to
+        // cook and get back to the calendar in one tap. A second row
+        // keeps both labels readable on a phone in portrait as well as
+        // the Duet in landscape. The recipe card gets FRIDGE HUB too —
+        // that's the screen she's cooking from.
         LinearLayout h = col();
         h.setBackgroundColor(RED);
-        h.setPadding(dp(16), dp(12), dp(12), dp(10));
+        h.setPadding(dp(16), dp(14), dp(16), 0);
         LinearLayout top = row();
         top.setGravity(Gravity.CENTER_VERTICAL);
         if (!library) {
-            Button back = headerBtn("‹ Library");
+            Button back = headerBtn("\u2039 Library");
+            back.setContentDescription("Back to the library");
             back.setOnClickListener(new View.OnClickListener() { public void onClick(View v) { showLibrary(); }});
+            LinearLayout.LayoutParams blp = new LinearLayout.LayoutParams(-2, -2);
+            blp.setMargins(0, 0, dp(10), 0);
+            back.setLayoutParams(blp);
             top.addView(back);
         }
         LinearLayout titles = col();
         TextView script = new TextView(this);
         script.setText(library ? "Recipe Box" : "Recipe Card");
         script.setTextColor(Color.WHITE);
-        script.setTextSize(30);
+        script.setTextSize(31);
         script.setTypeface(script());
-        script.setPadding(0, 0, 0, 0);
+        script.setSingleLine(true);
+        script.setEllipsize(TextUtils.TruncateAt.END);
         titles.addView(script);
         TextView sub = new TextView(this);
-        sub.setText("C O O K B O O K");
-        sub.setTextColor(0xFFFFE9B8);
-        sub.setTextSize(15);
+        sub.setText("COOKBOOK");
+        sub.setTextColor(CREAMGOLD);
+        sub.setTextSize(13);
         sub.setTypeface(condensed());
-        sub.setLetterSpacing(0.18f);
+        sub.setLetterSpacing(0.34f);
         sub.setPadding(dp(2), 0, 0, 0);
         titles.addView(sub);
         top.addView(titles, weight());
         if (library) {
-            Button gear = headerBtn("⚙");
-            gear.setTextSize(22);
+            Button gear = headerBtn("\u2699");
+            gear.setTextSize(21);
+            gear.setMinWidth(dp(44));
             gear.setContentDescription("Settings");
+            LinearLayout.LayoutParams glp = new LinearLayout.LayoutParams(-2, -2);
+            glp.setMargins(dp(10), 0, 0, 0);
+            gear.setLayoutParams(glp);
             gear.setOnClickListener(new View.OnClickListener() { public void onClick(View v) { settingsDialog(); }});
             top.addView(gear);
         }
         h.addView(top);
         LinearLayout actions = row();
-        actions.setGravity(Gravity.CENTER_VERTICAL | Gravity.END);
+        actions.setGravity(Gravity.CENTER_VERTICAL);
+        LinearLayout.LayoutParams alp = new LinearLayout.LayoutParams(-1, -2);
+        alp.setMargins(0, dp(6), 0, dp(8));
+        actions.setLayoutParams(alp);
         if (library) {
             Button fridge = headerBtn("Fridge list");
             fridge.setContentDescription("Fridge list — dinner menu and shopping list");
             fridge.setOnClickListener(new View.OnClickListener() { public void onClick(View v) { fridgeViewerDialog(); }});
             actions.addView(fridge, weight());
         }
-        Button hub = headerBtn("⌂  FRIDGE HUB");
-        // Filled cream, dark-red text: visually the "leave / go back" button,
-        // distinct from the outlined Fridge list viewer beside it.
+        Button hub = headerBtn("\u2302  FRIDGE HUB");
+        // Filled cream, dark-red text: visually the "leave / go back"
+        // button, distinct from the outlined Fridge list beside it.
         hub.setTextColor(DARKRED);
-        hub.setBackground(roundStroke(CREAM, 4, 0xFFFFE9B8, 1));
+        hub.setBackground(stateBg(roundStroke(CREAM, 8, CREAMGOLD, 1),
+                roundStroke(CREAMGOLD, 8, CREAMGOLD, 1)));
         hub.setContentDescription("Open the Fridge Hub app — back to the fridge calendar");
         hub.setOnClickListener(new View.OnClickListener() { public void onClick(View v) { launchFridgeHub(); }});
         actions.addView(hub, weight());
+        if (library) pair(actions.getChildAt(0), hub);
         h.addView(actions);
+        View foil = new View(this);
+        foil.setBackgroundColor(GOLD);
+        foil.setLayoutParams(new LinearLayout.LayoutParams(-1, Math.max(1, dp(3))));
+        // Foil runs edge to edge, past the band's side padding.
+        LinearLayout.LayoutParams flp = (LinearLayout.LayoutParams) foil.getLayoutParams();
+        flp.setMargins(-dp(16), 0, -dp(16), 0);
+        h.addView(foil);
         return h;
     }
 
@@ -1391,13 +1650,13 @@ public class MainActivity extends Activity {
             Intent i = getPackageManager().getLaunchIntentForPackage("com.muse.fridgehub");
             if (i == null) {
                 Fetcher.log("fridge hub launch: not installed on this device");
-                new AlertDialog.Builder(this, R.style.DialogTheme)
+                showDlg(new AlertDialog.Builder(this, R.style.DialogTheme)
                         .setTitle("Fridge Hub")
                         .setMessage("Fridge Hub isn't installed on this device. "
                                 + "It lives on the fridge tablet — this button takes "
                                 + "you back to its calendar when Recipe Box is "
                                 + "running there.")
-                        .setPositiveButton("OK", null).show();
+                        .setPositiveButton("OK", null));
                 return;
             }
             i.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
@@ -1405,7 +1664,7 @@ public class MainActivity extends Activity {
             Fetcher.log("fridge hub launch ok");
         } catch (Exception e) {
             Fetcher.log("fridge hub launch error: " + e);
-            toast("Couldn't open Fridge Hub: " + e.getMessage());
+            toastLong("Couldn't open Fridge Hub: " + e.getMessage());
         }
     }
 
@@ -1415,57 +1674,204 @@ public class MainActivity extends Activity {
         b.setAllCaps(false);
         b.setTextColor(Color.WHITE);
         b.setTypeface(condensed());
-        b.setBackground(roundStroke(0x00000000, 4, 0xFFFFE9B8, 1));
-        LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(-2, -2);
-        lp.setMargins(dp(3), dp(2), dp(3), dp(2));
-        b.setLayoutParams(lp);
-        b.setPadding(dp(10), dp(4), dp(10), dp(4));
+        b.setTextSize(14);
+        b.setLetterSpacing(0.04f);
+        b.setMinHeight(dp(44));
+        b.setMinimumHeight(dp(44));
+        b.setMinWidth(0);
+        b.setMinimumWidth(0);
+        b.setSingleLine(true);
+        b.setBackground(stateBg(roundStroke(0x00000000, 8, CREAMGOLD, 1),
+                roundStroke(0x33FFFFFF, 8, CREAMGOLD, 1)));
+        b.setPadding(dp(12), dp(8), dp(12), dp(8));
         return b;
     }
 
+    /** Printed rule. No margins of its own — callers own the spacing,
+     *  so stacked red+gold double rules actually touch. */
     View rule(int color, int heightDp) {
         View v = new View(this);
         v.setBackgroundColor(color);
-        LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(-1, Math.max(1, dp(heightDp)));
-        lp.setMargins(0, dp(2), 0, dp(2));
-        v.setLayoutParams(lp);
+        v.setLayoutParams(new LinearLayout.LayoutParams(-1, Math.max(1, dp(heightDp))));
         return v;
+    }
+
+    View hairline() { return rule(HAIR, 1); }
+
+    /** Section separator inside dialogs, with breathing room. */
+    View spacedRule() {
+        View v = rule(BORDER, 1);
+        LinearLayout.LayoutParams lp = (LinearLayout.LayoutParams) v.getLayoutParams();
+        lp.setMargins(0, dp(14), 0, dp(4));
+        return v;
+    }
+
+    /** Small-caps field/section label above an input. */
+    TextView fieldLabel(String s) {
+        TextView t = text(s.toUpperCase(Locale.US), 12, DARKRED, true);
+        t.setTypeface(condensed());
+        t.setLetterSpacing(0.14f);
+        t.setPadding(0, dp(10), 0, dp(2));
+        return t;
+    }
+
+    /** One input style everywhere: cream fill on the page, tan-gold
+     *  border, 8dp corners, serif 16sp, 52dp minimum touch height. */
+    void styleField(EditText e) {
+        e.setTypeface(serif(false));
+        e.setTextSize(16);
+        e.setTextColor(INK);
+        e.setHintTextColor(MUTED);
+        e.setBackground(roundStroke(CREAM, 8, BORDER, 1));
+        e.setPadding(dp(12), dp(10), dp(12), dp(10));
+        e.setMinHeight(dp(52));
+        LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(-1, -2);
+        lp.setMargins(0, dp(2), 0, dp(6));
+        e.setLayoutParams(lp);
+    }
+
+    /** Tinted notice box (warnings, notes, status lines). */
+    TextView callout(String s, int textColor, int bg) {
+        TextView t = text(s, 14, textColor);
+        t.setBackground(roundStroke(bg, 8, BORDER, 1));
+        t.setPadding(dp(12), dp(10), dp(12), dp(10));
+        LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(-1, -2);
+        lp.setMargins(0, dp(6), 0, dp(6));
+        t.setLayoutParams(lp);
+        return t;
+    }
+
+    /** Centered empty state: ornament, display-serif headline, body. */
+    LinearLayout emptyState(String headline, String body) {
+        LinearLayout box = col();
+        box.setGravity(Gravity.CENTER_HORIZONTAL);
+        box.setPadding(dp(24), dp(40), dp(24), dp(40));
+        TextView orn = text("\u2726", 20, GOLD);
+        orn.setGravity(Gravity.CENTER);
+        box.addView(orn);
+        TextView head = text(headline, 20, INK, true);
+        head.setTypeface(display());
+        head.setGravity(Gravity.CENTER);
+        head.setPadding(0, dp(8), 0, dp(4));
+        box.addView(head);
+        TextView b = text(body, 15, MUTED);
+        b.setGravity(Gravity.CENTER);
+        box.addView(b);
+        return box;
+    }
+
+    static String cap(String s) {
+        if (s == null || s.isEmpty()) return s == null ? "" : s;
+        return Character.toUpperCase(s.charAt(0)) + s.substring(1);
+    }
+
+    /** Dialog typography pass (v1.7.0): Playfair dark-red title,
+     *  serif message, condensed buttons — positive in cover red,
+     *  neutral (the destructive-ish middle choice: REPLACE ALL,
+     *  CLEAR NOTE) in dark red, negative muted. Every AlertDialog in
+     *  the app goes through showDlg/showDangerDlg so no dialog keeps
+     *  stock Material styling. All lookups are guarded: a missing
+     *  title/message/button view just keeps the theme styling. */
+    AlertDialog showDlg(AlertDialog.Builder b) {
+        AlertDialog d = b.show();
+        polishDialog(d, false);
+        return d;
+    }
+
+    /** Same, but the positive button is the destructive action
+     *  (Delete / Clear week / Clear checked / Replace all). */
+    AlertDialog showDangerDlg(AlertDialog.Builder b) {
+        AlertDialog d = b.show();
+        polishDialog(d, true);
+        return d;
+    }
+
+    void polishDialog(AlertDialog d, boolean dangerPositive) {
+        try {
+            View title = d.findViewById(android.R.id.title);
+            if (title instanceof TextView) {
+                TextView t = (TextView) title;
+                t.setTypeface(display());
+                t.setTextColor(DARKRED);
+                t.setTextSize(20);
+                t.setMaxLines(2);
+                t.setEllipsize(TextUtils.TruncateAt.END);
+            }
+            View msg = d.findViewById(android.R.id.message);
+            if (msg instanceof TextView) {
+                TextView m = (TextView) msg;
+                m.setTypeface(serif(false));
+                m.setTextColor(INK);
+                m.setTextSize(15);
+                m.setLineSpacing(0, 1.2f);
+            }
+            styleDialogButton(d.getButton(DialogInterface.BUTTON_POSITIVE),
+                    dangerPositive ? DARKRED : RED);
+            styleDialogButton(d.getButton(DialogInterface.BUTTON_NEUTRAL), DARKRED);
+            styleDialogButton(d.getButton(DialogInterface.BUTTON_NEGATIVE), MUTED);
+        } catch (Exception ignored) {}
+    }
+
+    void styleDialogButton(Button b, int color) {
+        if (b == null) return;
+        b.setTypeface(condensed());
+        b.setTextSize(15);
+        b.setLetterSpacing(0.05f);
+        b.setTextColor(color);
+        b.setMinHeight(dp(48));
     }
 
     // ---------- Settings (gear, top-right of library) ----------
     void settingsDialog() {
         try {
             LinearLayout form = col();
-            form.setPadding(dp(16), dp(8), dp(16), dp(8));
-            Button conn = bigBtn("FRIDGE SHEET CONNECTION", ORANGE);
+            form.setPadding(dp(20), dp(10), dp(20), dp(14));
+            form.addView(section("CONNECTION"));
+            Button conn = outlineBtn("FRIDGE SHEET CONNECTION");
             conn.setOnClickListener(new View.OnClickListener() { public void onClick(View v) {
                 fridgeSettingsDialog(); }});
             form.addView(conn);
             form.addView(text(fridgeConfigured()
                     ? "Connected — the same shared Sheet as the fridge tablet."
                     : "Not connected. Optional; Recipe Box works fully without it.", 14, MUTED));
-            form.addView(rule(TAN, 1));
-            form.addView(text("SHARED COOKBOOK SYNC", 15, RED, true));
+            form.addView(section("SHARED COOKBOOK SYNC"));
             form.addView(text("With the Fridge Sheet connected, every recipe "
                     + "syncs to the shared Sheet so Matthew, Kelly and the "
                     + "fridge Duet see the same cookbook — favorites, notes "
                     + "and cooked counts included. Anyone can edit a card; "
                     + "only the person who added it can delete it.", 14, MUTED));
-            form.addView(text("Your name", 14, MUTED, true));
+            form.addView(fieldLabel("Your name"));
             final EditText nameIn = new EditText(this);
             nameIn.setHint("Matthew, Kelly, or Fridge");
+            styleField(nameIn);
             nameIn.setSingleLine(true);
             nameIn.setText(yourName());
             form.addView(nameIn);
             LinearLayout nameChips = row();
-            for (final String preset : new String[]{"Matthew", "Kelly", "Fridge"}) {
+            final List<Button> presetBtns = new ArrayList<Button>();
+            final String[] presets = {"Matthew", "Kelly", "Fridge"};
+            for (int pi = 0; pi < presets.length; pi++) {
+                final String preset = presets[pi];
                 Button pc = chip(preset, preset.equals(yourName()));
                 pc.setOnClickListener(new View.OnClickListener() {
-                    public void onClick(View v) { nameIn.setText(preset); }});
+                    public void onClick(View v) {
+                        nameIn.setText(preset);
+                        // Highlight follows the tap — before, the red
+                        // chip stayed on whoever was saved last.
+                        for (int k = 0; k < presetBtns.size(); k++)
+                            styleChip(presetBtns.get(k),
+                                    presets[k].equals(preset));
+                    }});
+                presetBtns.add(pc);
+                LinearLayout.LayoutParams plp = new LinearLayout.LayoutParams(0, -2, 1);
+                plp.setMargins(0, dp(4), pi == presets.length - 1 ? 0 : dp(6), dp(4));
+                pc.setLayoutParams(plp);
                 nameChips.addView(pc);
             }
             form.addView(nameChips);
-            final TextView syncLine = text(syncStatusText(), 14, MUTED);
+            final TextView syncLine = text(syncStatusText(), 13, MUTED);
+            syncLine.setTypeface(Typeface.create("serif", Typeface.ITALIC));
+            syncLine.setPadding(0, dp(4), 0, dp(4));
             settingsSyncView = syncLine;
             Button saveName = outlineBtn("SAVE NAME");
             saveName.setOnClickListener(new View.OnClickListener() {
@@ -1491,8 +1897,7 @@ public class MainActivity extends Activity {
                 }});
             form.addView(syncNow);
             form.addView(syncLine);
-            form.addView(rule(TAN, 1));
-            form.addView(text("BACKUP", 15, RED, true));
+            form.addView(section("BACKUP"));
             form.addView(text("Save every recipe card — notes, favorites, cooked counts "
                     + "and tags included — to a backup file you keep. Pick your Google "
                     + "Drive folder in the file picker and the backup lives in Drive, "
@@ -1501,7 +1906,7 @@ public class MainActivity extends Activity {
                     + "restoring on a new phone.", 14, MUTED));
             lastBackupView = text(lastBackupText(), 14, MUTED);
             form.addView(lastBackupView);
-            Button backup = bigBtn("BACK UP TO DRIVE", ORANGE);
+            Button backup = outlineBtn("BACK UP TO DRIVE");
             backup.setOnClickListener(new View.OnClickListener() { public void onClick(View v) {
                 startBackup(); }});
             form.addView(backup);
@@ -1512,7 +1917,7 @@ public class MainActivity extends Activity {
             form.addView(text("Restore asks first: MERGE adds backup cards you don't "
                     + "have yet and keeps what's on this phone, REPLACE ALL swaps the "
                     + "whole cookbook for the backup's.", 14, MUTED));
-            form.addView(rule(TAN, 1));
+            form.addView(section("ABOUT"));
             Button log = outlineBtn("EXPORT LOG");
             log.setOnClickListener(new View.OnClickListener() { public void onClick(View v) { exportLog(); }});
             form.addView(log);
@@ -1523,20 +1928,23 @@ public class MainActivity extends Activity {
                 openUrl("https://github.com/Th1rdm4n/recipe-box"); }});
             form.addView(github);
             form.addView(text("Source code and releases — github.com/Th1rdm4n/recipe-box", 14, MUTED));
-            form.addView(rule(TAN, 1));
+            form.addView(spacedRule());
             String ver = "";
             try {
                 ver = getPackageManager().getPackageInfo(getPackageName(), 0).versionName;
             } catch (Exception ignored) {}
-            form.addView(text("Recipe Box" + (ver.isEmpty() ? "" : " v" + ver)
+            TextView verV = text("Recipe Box" + (ver.isEmpty() ? "" : " v" + ver)
                     + " — share a recipe or video link "
-                    + "to Save to Recipe Box and it becomes a card in the cookbook.", 14, MUTED));
+                    + "to Save to Recipe Box and it becomes a card in the cookbook.", 14, MUTED);
+            verV.setGravity(Gravity.CENTER);
+            verV.setPadding(0, dp(8), 0, dp(4));
+            form.addView(verV);
             ScrollView sv = new ScrollView(this); sv.addView(form);
-            new AlertDialog.Builder(this, R.style.DialogTheme).setTitle("⚙ Settings").setView(sv)
-                    .setNegativeButton("Close", null).show();
+            showDlg(new AlertDialog.Builder(this, R.style.DialogTheme).setTitle("Settings").setView(sv)
+                    .setNegativeButton("Close", null));
         } catch (Exception e) {
             Fetcher.log("settings dialog error: " + e);
-            toast("Couldn't open settings: " + e.getMessage());
+            toastLong("Couldn't open settings: " + e.getMessage());
         }
     }
 
@@ -1561,7 +1969,7 @@ public class MainActivity extends Activity {
             startActivityForResult(i, REQ_BACKUP);
         } catch (Exception e) {
             Fetcher.log("backup picker error: " + e);
-            toast("Couldn't open the file picker: " + e.getMessage());
+            toastLong("Couldn't open the file picker: " + e.getMessage());
         }
     }
 
@@ -1575,7 +1983,7 @@ public class MainActivity extends Activity {
             startActivityForResult(i, REQ_RESTORE);
         } catch (Exception e) {
             Fetcher.log("restore picker error: " + e);
-            toast("Couldn't open the file picker: " + e.getMessage());
+            toastLong("Couldn't open the file picker: " + e.getMessage());
         }
     }
 
@@ -1616,7 +2024,7 @@ public class MainActivity extends Activity {
                 ui.post(new Runnable() { public void run() {
                     if (isFinishing()) return;
                     if (lastBackupView != null) lastBackupView.setText(lastBackupText());
-                    toast("✓ Backed up " + visibleIn(snapshot) + " recipe(s). "
+                    toastLong("✓ Backed up " + visibleIn(snapshot) + " recipe(s). "
                             + "Fridge connection not included — reconnect after a restore on a new phone.");
                 }});
             } catch (final Exception e) {
@@ -1666,7 +2074,7 @@ public class MainActivity extends Activity {
             String when = parsed.exportedAt > 0
                     ? " from " + new SimpleDateFormat("MMM d, yyyy h:mm a", Locale.US)
                             .format(new Date(parsed.exportedAt)) : "";
-            new AlertDialog.Builder(this, R.style.DialogTheme)
+            showDlg(new AlertDialog.Builder(this, R.style.DialogTheme)
                     .setTitle("Restore backup?")
                     .setMessage("This backup" + when + " holds " + visibleIn(parsed.recipes)
                             + " recipe(s). This phone has " + store.visibleCount() + " now.\n\n"
@@ -1680,16 +2088,16 @@ public class MainActivity extends Activity {
                         public void onClick(DialogInterface d, int w) { applyRestore(parsed, false); }})
                     .setNeutralButton("REPLACE ALL", new DialogInterface.OnClickListener() {
                         public void onClick(DialogInterface d, int w) { confirmReplace(parsed); }})
-                    .setNegativeButton("Cancel", null).show();
+                    .setNegativeButton("Cancel", null));
         } catch (Exception e) {
             Fetcher.log("restore dialog error: " + e);
-            toast("Couldn't open restore options: " + e.getMessage());
+            toastLong("Couldn't open restore options: " + e.getMessage());
         }
     }
 
     void confirmReplace(final Backup.Parsed parsed) {
         try {
-            new AlertDialog.Builder(this, R.style.DialogTheme)
+            showDangerDlg(new AlertDialog.Builder(this, R.style.DialogTheme)
                     .setTitle("Replace the whole cookbook?")
                     .setMessage("All " + store.visibleCount() + " recipe(s) on this phone "
                             + "will be replaced by the backup's " + parsed.recipes.size()
@@ -1697,10 +2105,10 @@ public class MainActivity extends Activity {
                             + "you're not sure.")
                     .setPositiveButton("Replace all", new DialogInterface.OnClickListener() {
                         public void onClick(DialogInterface d, int w) { applyRestore(parsed, true); }})
-                    .setNegativeButton("Keep mine", null).show();
+                    .setNegativeButton("Keep mine", null));
         } catch (Exception e) {
             Fetcher.log("restore replace-confirm error: " + e);
-            toast("Couldn't open replace confirmation: " + e.getMessage());
+            toastLong("Couldn't open replace confirmation: " + e.getMessage());
         }
     }
 
@@ -1753,7 +2161,7 @@ public class MainActivity extends Activity {
         try { fridgeViewerInner(); }
         catch (Exception e) {
             Fetcher.log("fridge viewer error: " + e);
-            toast("Couldn't open Fridge view: " + e.getMessage());
+            toastLong("Couldn't open Fridge view: " + e.getMessage());
         }
     }
 
@@ -1764,14 +2172,14 @@ public class MainActivity extends Activity {
         }
         fridgeShowChecked = false; // every open starts with checked items hidden
         LinearLayout form = col();
-        form.setPadding(dp(16), dp(8), dp(16), dp(8));
+        form.setPadding(dp(20), dp(10), dp(20), dp(14));
         final LinearLayout body = col();
         form.addView(body);
         Button refresh = outlineBtn("↻  REFRESH");
         form.addView(refresh);
         ScrollView sv = new ScrollView(this); sv.addView(form);
-        new AlertDialog.Builder(this, R.style.DialogTheme).setTitle("Fridge list").setView(sv)
-                .setNegativeButton("Close", null).show();
+        showDlg(new AlertDialog.Builder(this, R.style.DialogTheme).setTitle("Fridge list").setView(sv)
+                .setNegativeButton("Close", null));
         refresh.setOnClickListener(new View.OnClickListener() { public void onClick(View v) {
             loadFridgeView(body);
         }});
@@ -1780,7 +2188,11 @@ public class MainActivity extends Activity {
 
     void loadFridgeView(final LinearLayout body) {
         body.removeAllViews();
-        body.addView(text("Loading from the shared Sheet…", 15, MUTED));
+        TextView loading = text("Loading from the shared Sheet…", 15, MUTED);
+        loading.setTypeface(Typeface.create("serif", Typeface.ITALIC));
+        loading.setGravity(Gravity.CENTER);
+        loading.setPadding(0, dp(24), 0, dp(24));
+        body.addView(loading);
         final String url = fridgeUrl(), token = fridgeToken();
         new Thread(new Runnable() { public void run() {
             try {
@@ -1794,9 +2206,9 @@ public class MainActivity extends Activity {
                 ui.post(new Runnable() { public void run() {
                     if (isFinishing()) return;
                     body.removeAllViews();
-                    body.addView(text("Couldn't load the fridge list.\n\n"
+                    body.addView(callout("Couldn't load the fridge list.\n\n"
                             + e.getMessage() + "\n\nTap REFRESH to try again, or check "
-                            + "the connection under ⚙ Settings.", 15, ORANGE));
+                            + "the connection under Settings.", DARKRED, PILLFILL));
                 }});
             }
         }}).start();
@@ -1817,8 +2229,9 @@ public class MainActivity extends Activity {
             LinearLayout dayRow = row();
             dayRow.setGravity(Gravity.CENTER_VERTICAL);
             dayRow.setPadding(0, dp(6), 0, dp(2));
-            TextView dayLabel = text(FridgeSheet.DAY_NAMES[i], 16,
+            TextView dayLabel = text(FridgeSheet.DAY_NAMES[i], 17,
                     entries.isEmpty() && notes.trim().isEmpty() ? MUTED : INK, true);
+            dayLabel.setTypeface(display());
             dayRow.addView(dayLabel, weight());
             Button editDay = pillBtn("✎ EDIT", false);
             editDay.setContentDescription("Edit "
@@ -1828,7 +2241,7 @@ public class MainActivity extends Activity {
                     editDinnerDayDialog(body, dayIdx, entries);
                 }});
             dayRow.addView(editDay);
-            Button notesDay = pillBtn("📝 NOTES", data.hasNote(i));
+            Button notesDay = pillBtn("NOTES", data.hasNote(i));
             notesDay.setContentDescription((data.hasNote(i)
                     ? "Edit notes for " : "Add notes for ")
                     + FridgeSheet.DAY_NAMES[i] + " dinner");
@@ -1839,15 +2252,24 @@ public class MainActivity extends Activity {
             dayRow.addView(notesDay);
             body.addView(dayRow);
             if (entries.isEmpty()) {
-                TextView none = text("    (nothing planned)", 15, MUTED);
-                none.setPadding(dp(4), dp(2), dp(4), dp(6));
+                TextView none = text("(nothing planned)", 15, MUTED);
+                none.setTypeface(Typeface.create("serif", Typeface.ITALIC));
+                none.setPadding(dp(16), dp(2), dp(4), dp(6));
                 body.addView(none);
             }
             for (final FridgeSheet.DinnerEntry e : entries) {
-                TextView t = text("    • " + e.name
-                        + (e.linked() ? "  📖" : ""), 16, INK);
-                t.setPadding(dp(4), dp(4), dp(4), dp(4));
+                // Linked entries are dark red with a chevron — the
+                // "tap to open the card" affordance, no emoji needed.
+                TextView t = text("•  " + e.name
+                        + (e.linked() ? "  \u203a" : ""), 16,
+                        e.linked() ? DARKRED : INK);
+                t.setPadding(dp(16), dp(6), dp(8), dp(6));
                 if (e.linked()) {
+                    t.setMinHeight(dp(44));
+                    t.setGravity(Gravity.CENTER_VERTICAL);
+                    t.setContentDescription("Open recipe " + e.name);
+                    t.setBackground(stateBg(round(0x00000000, 6),
+                            round(PRESSEDPAGE, 6)));
                     final String linkedId = e.recipeId;
                     t.setOnClickListener(new View.OnClickListener() {
                         public void onClick(View v) {
@@ -1857,10 +2279,20 @@ public class MainActivity extends Activity {
                 body.addView(t);
             }
             if (data.hasNote(i)) {
-                TextView note = text("    📝 " + notes.trim(), 15, MUTED);
+                TextView note = callout(notes.trim(), INK, TANLIGHT);
                 note.setTypeface(Typeface.create("serif", Typeface.ITALIC));
-                note.setPadding(dp(4), dp(2), dp(4), dp(6));
+                note.setTextSize(15);
+                LinearLayout.LayoutParams nlp =
+                        (LinearLayout.LayoutParams) note.getLayoutParams();
+                nlp.setMargins(dp(16), dp(4), 0, dp(8));
                 body.addView(note);
+            }
+            if (i < 6) {
+                View hair = hairline();
+                LinearLayout.LayoutParams hlp =
+                        (LinearLayout.LayoutParams) hair.getLayoutParams();
+                hlp.setMargins(0, dp(6), 0, dp(2));
+                body.addView(hair);
             }
         }
         // Menus are persistent Mon-Sun slots with no date attached:
@@ -1868,7 +2300,7 @@ public class MainActivity extends Activity {
         body.addView(text("Menus stay until you replace or clear them — "
                 + "they don't roll over or clear on their own each week.",
                 13, MUTED));
-        Button clearWeek = outlineBtn("CLEAR WEEK");
+        Button clearWeek = dangerBtn("CLEAR WEEK");
         clearWeek.setContentDescription(
                 "Clear all seven dinner days, dishes and notes");
         clearWeek.setOnClickListener(new View.OnClickListener() {
@@ -1876,12 +2308,15 @@ public class MainActivity extends Activity {
         body.addView(clearWeek);
         body.addView(section("SHOPPING LIST"));
         if (data.shopping.isEmpty()) {
-            body.addView(text("The list is empty.", 15, MUTED));
+            TextView emptyList = text("The list is empty.", 15, MUTED);
+            emptyList.setTypeface(Typeface.create("serif", Typeface.ITALIC));
+            body.addView(emptyList);
             return;
         }
         final int done = data.doneCount();
         if (data.uncheckedCount() == 0 && !fridgeShowChecked) {
-            body.addView(text("All " + done + " item(s) checked off. 🎉", 15, MUTED));
+            TextView allDone = text("All " + done + " item(s) checked off.", 15, SUCCESS, true);
+            body.addView(allDone);
         } else {
             body.addView(text(data.uncheckedCount() + " still to buy · tap an item "
                     + "to check it off or put it back.", 14, MUTED));
@@ -1892,17 +2327,23 @@ public class MainActivity extends Activity {
             final TextView rowV = new TextView(this);
             rowV.setTextSize(16);
             rowV.setTypeface(serif(false));
-            rowV.setPadding(dp(10), dp(9), dp(10), dp(9));
+            rowV.setMinHeight(dp(52));
+            rowV.setGravity(Gravity.CENTER_VERTICAL);
+            rowV.setPadding(dp(12), dp(10), dp(12), dp(10));
             LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(-1, -2);
             lp.setMargins(0, dp(3), 0, dp(3));
             rowV.setLayoutParams(lp);
             // Shopping semantics: ☐ = still to buy, ☑ = done (muted, struck).
-            rowV.setText((it.done ? "☑  " : "☐  ") + it.title
+            rowV.setText((it.done ? "\u2611  " : "\u2610  ") + it.title
                     + (it.by.isEmpty() ? "" : "  · " + it.by));
             rowV.setTextColor(it.done ? MUTED : INK);
+            rowV.setContentDescription((it.done ? "Checked off: " : "To buy: ")
+                    + it.title);
             if (it.done) rowV.setPaintFlags(rowV.getPaintFlags() | Paint.STRIKE_THRU_TEXT_FLAG);
-            rowV.setBackground(roundStroke(it.done ? PAGE : TANLIGHT, 4,
-                    it.done ? TAN : GOLD, 1));
+            rowV.setBackground(stateBg(
+                    roundStroke(it.done ? PAGE : TANLIGHT, 8,
+                            it.done ? TAN : GOLD, 1),
+                    roundStroke(PRESSEDPAGE, 8, GOLD, 1)));
             rowV.setOnClickListener(new View.OnClickListener() { public void onClick(View v) {
                 toggleFridgeItem(body, it);
             }});
@@ -1918,11 +2359,11 @@ public class MainActivity extends Activity {
                     renderFridgeView(body, data); // local re-render, no refetch
                 } catch (Exception e) {
                     Fetcher.log("fridge show-checked error: " + e);
-                    toast("Couldn't toggle checked items: " + e.getMessage());
+                    toastLong("Couldn't toggle checked items: " + e.getMessage());
                 }
             }});
             body.addView(showBtn);
-            Button clearBtn = outlineBtn("CLEAR CHECKED (" + done + ")");
+            Button clearBtn = dangerBtn("CLEAR CHECKED (" + done + ")");
             clearBtn.setOnClickListener(new View.OnClickListener() { public void onClick(View v) {
                 confirmClearChecked(body, done);
             }});
@@ -1936,7 +2377,7 @@ public class MainActivity extends Activity {
      * Edit one dinner day (v1.6.0): staged entry list — delete an
      * entry, add a manual text entry, clear the day — then SAVE writes
      * the whole day via dinnerEntries and reloads the Fridge list.
-     * CANCEL changes nothing on the Sheet. Linked entries carry 📖.
+     * CANCEL changes nothing on the Sheet. Linked entries carry a chevron.
      */
     void editDinnerDayDialog(final LinearLayout body, final int dayIdx,
                              List<FridgeSheet.DinnerEntry> current) {
@@ -1944,11 +2385,13 @@ public class MainActivity extends Activity {
             final List<FridgeSheet.DinnerEntry> working =
                     FridgeSheet.copyEntries(current);
             LinearLayout form = col();
-            form.setPadding(dp(16), dp(8), dp(16), dp(8));
+            form.setPadding(dp(20), dp(10), dp(20), dp(14));
             final LinearLayout entriesBox = col();
             form.addView(entriesBox);
+            form.addView(fieldLabel("Add a dish"));
             final EditText manual = new EditText(this);
-            manual.setHint("Add a dish (plain text, e.g. Garlic bread)");
+            manual.setHint("Plain text, e.g. Garlic bread");
+            styleField(manual);
             manual.setSingleLine(true);
             form.addView(manual);
             Button addManual = outlineBtn("ADD ENTRY");
@@ -1968,7 +2411,7 @@ public class MainActivity extends Activity {
                     renderEditEntries(entriesBox, working);
                 }});
             form.addView(addManual);
-            Button clearDay = outlineBtn("CLEAR DAY");
+            Button clearDay = dangerBtn("CLEAR DAY");
             clearDay.setOnClickListener(new View.OnClickListener() {
                 public void onClick(View v) {
                     working.clear();
@@ -1977,14 +2420,14 @@ public class MainActivity extends Activity {
                             + " cleared — tap SAVE to write it");
                 }});
             form.addView(clearDay);
-            form.addView(text("📖 = linked recipe. Changes write to the "
+            form.addView(text("\u203a = linked recipe. Changes write to the "
                     + "shared Sheet on SAVE; CANCEL leaves the day as-is. "
-                    + "CLEAR DAY clears dishes only — the day's 📝 note "
+                    + "CLEAR DAY clears dishes only — the day's note "
                     + "stays (clear it from NOTES).",
                     13, MUTED));
             renderEditEntries(entriesBox, working);
             ScrollView sv = new ScrollView(this); sv.addView(form);
-            new AlertDialog.Builder(this, R.style.DialogTheme)
+            showDlg(new AlertDialog.Builder(this, R.style.DialogTheme)
                     .setTitle("Edit " + FridgeSheet.DAY_NAMES[dayIdx] + " dinner")
                     .setView(sv)
                     .setPositiveButton("SAVE", new DialogInterface.OnClickListener() {
@@ -1999,10 +2442,10 @@ public class MainActivity extends Activity {
                                         loadFridgeView(body);
                                     }});
                         }})
-                    .setNegativeButton("CANCEL", null).show();
+                    .setNegativeButton("CANCEL", null));
         } catch (Exception e) {
             Fetcher.log("edit dinner day error: " + e);
-            toast("Couldn't open day editor: " + e.getMessage());
+            toastLong("Couldn't open day editor: " + e.getMessage());
         }
     }
 
@@ -2010,7 +2453,10 @@ public class MainActivity extends Activity {
                            final List<FridgeSheet.DinnerEntry> working) {
         box.removeAllViews();
         if (working.isEmpty()) {
-            box.addView(text("(nothing planned)", 15, MUTED));
+            TextView none = text("(nothing planned)", 15, MUTED);
+            none.setTypeface(Typeface.create("serif", Typeface.ITALIC));
+            none.setPadding(0, dp(6), 0, dp(10));
+            box.addView(none);
             return;
         }
         for (int i = 0; i < working.size(); i++) {
@@ -2018,10 +2464,11 @@ public class MainActivity extends Activity {
             FridgeSheet.DinnerEntry e = working.get(i);
             LinearLayout rowL = row();
             rowL.setGravity(Gravity.CENTER_VERTICAL);
-            TextView t = text("• " + e.name + (e.linked() ? "  📖" : ""),
-                    16, INK);
+            TextView t = text("•  " + e.name + (e.linked() ? "  \u203a" : ""),
+                    16, e.linked() ? DARKRED : INK);
+            t.setPadding(0, dp(8), dp(8), dp(8));
             rowL.addView(t, weight());
-            Button del = chip("✕ Delete", false);
+            Button del = pillBtn("\u2715 Remove", false);
             del.setContentDescription("Remove " + e.name);
             del.setOnClickListener(new View.OnClickListener() {
                 public void onClick(View v) {
@@ -2043,7 +2490,7 @@ public class MainActivity extends Activity {
                            final String current) {
         try {
             LinearLayout form = col();
-            form.setPadding(dp(16), dp(8), dp(16), dp(8));
+            form.setPadding(dp(20), dp(10), dp(20), dp(14));
             form.addView(text("Cooking instructions for "
                     + FridgeSheet.DAY_NAMES[dayIdx]
                     + " — shown under the day on the fridge list.",
@@ -2051,6 +2498,7 @@ public class MainActivity extends Activity {
             final EditText input = new EditText(this);
             input.setHint("e.g. Start the rice at 5, sauce on low, "
                     + "chicken rests 10 minutes…");
+            styleField(input);
             input.setText(current == null ? "" : current);
             input.setSelection(input.getText().length());
             input.setSingleLine(false);
@@ -2059,18 +2507,10 @@ public class MainActivity extends Activity {
             input.setInputType(InputType.TYPE_CLASS_TEXT
                     | InputType.TYPE_TEXT_FLAG_MULTI_LINE
                     | InputType.TYPE_TEXT_FLAG_CAP_SENTENCES);
-            input.setTypeface(serif(false));
-            input.setTextColor(INK);
-            input.setHintTextColor(MUTED);
-            input.setBackground(roundStroke(PAGE, 4, TAN, 1));
-            input.setPadding(dp(12), dp(10), dp(12), dp(10));
-            LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(-1, -2);
-            lp.setMargins(0, dp(6), 0, dp(6));
-            input.setLayoutParams(lp);
             form.addView(input);
             ScrollView sv = new ScrollView(this); sv.addView(form);
-            new AlertDialog.Builder(this, R.style.DialogTheme)
-                    .setTitle("📝 " + FridgeSheet.DAY_NAMES[dayIdx] + " notes")
+            showDlg(new AlertDialog.Builder(this, R.style.DialogTheme)
+                    .setTitle(FridgeSheet.DAY_NAMES[dayIdx] + " notes")
                     .setView(sv)
                     .setPositiveButton("SAVE", new DialogInterface.OnClickListener() {
                         public void onClick(DialogInterface d, int w) {
@@ -2087,10 +2527,10 @@ public class MainActivity extends Activity {
                             }
                             doWriteDinnerNotes(body, dayIdx, "");
                         }})
-                    .setNegativeButton("CANCEL", null).show();
+                    .setNegativeButton("CANCEL", null));
         } catch (Exception e) {
             Fetcher.log("dinner notes dialog error: " + e);
-            toast("Couldn't open notes editor: " + e.getMessage());
+            toastLong("Couldn't open notes editor: " + e.getMessage());
         }
     }
 
@@ -2117,7 +2557,7 @@ public class MainActivity extends Activity {
                         + FridgeSheet.DAYS[dayIdx] + ": " + e.getMessage());
                 ui.post(new Runnable() { public void run() {
                     if (isFinishing()) return;
-                    toast("Couldn't save note: " + e.getMessage());
+                    toastLong("Couldn't save note: " + e.getMessage());
                     dinnerNotesDialog(body, dayIdx, notes);
                 }});
             }
@@ -2126,7 +2566,7 @@ public class MainActivity extends Activity {
 
     void confirmClearWeek(final LinearLayout body) {
         try {
-            new AlertDialog.Builder(this, R.style.DialogTheme)
+            showDangerDlg(new AlertDialog.Builder(this, R.style.DialogTheme)
                     .setTitle("Clear the whole week?")
                     .setMessage("Clear dishes AND notes for all seven "
                             + "days (Mon–Sun)? This removes them from the "
@@ -2137,10 +2577,10 @@ public class MainActivity extends Activity {
                         public void onClick(DialogInterface d, int w) {
                             clearDinnerWeek(body);
                         }})
-                    .setNegativeButton("Keep them", null).show();
+                    .setNegativeButton("Keep them", null));
         } catch (Exception e) {
             Fetcher.log("fridge clear week confirm error: " + e);
-            toast("Couldn't open clear-week confirmation: " + e.getMessage());
+            toastLong("Couldn't open clear-week confirmation: " + e.getMessage());
         }
     }
 
@@ -2159,7 +2599,7 @@ public class MainActivity extends Activity {
                 Fetcher.log("fridge dinnerClearWeek error: " + e.getMessage());
                 ui.post(new Runnable() { public void run() {
                     if (isFinishing()) return;
-                    toast("Couldn't clear week: " + e.getMessage());
+                    toastLong("Couldn't clear week: " + e.getMessage());
                     loadFridgeView(body); // unchanged server-side; show it
                 }});
             }
@@ -2168,7 +2608,7 @@ public class MainActivity extends Activity {
 
     void confirmClearChecked(final LinearLayout body, final int done) {
         try {
-            new AlertDialog.Builder(this, R.style.DialogTheme)
+            showDangerDlg(new AlertDialog.Builder(this, R.style.DialogTheme)
                     .setTitle("Clear checked items?")
                     .setMessage("Delete " + done + " checked-off item(s) from the "
                             + "shared shopping list? This removes them from the "
@@ -2176,10 +2616,10 @@ public class MainActivity extends Activity {
                     .setPositiveButton("Clear checked", new DialogInterface.OnClickListener() {
                         public void onClick(DialogInterface d, int w) { clearChecked(body); }
                     })
-                    .setNegativeButton("Keep them", null).show();
+                    .setNegativeButton("Keep them", null));
         } catch (Exception e) {
             Fetcher.log("fridge clear confirm error: " + e);
-            toast("Couldn't open clear confirmation: " + e.getMessage());
+            toastLong("Couldn't open clear confirmation: " + e.getMessage());
         }
     }
 
@@ -2197,7 +2637,7 @@ public class MainActivity extends Activity {
             } catch (final Exception e) {
                 ui.post(new Runnable() { public void run() {
                     if (isFinishing()) return;
-                    toast("Couldn't clear checked items: " + e.getMessage());
+                    toastLong("Couldn't clear checked items: " + e.getMessage());
                     loadFridgeView(body);
                 }});
             }
@@ -2245,10 +2685,10 @@ public class MainActivity extends Activity {
     String syncStatusText() {
         if (syncStatus != null && !syncStatus.isEmpty()) return syncStatus;
         if (!fridgeConfigured())
-            return "Shared sync off — connect the Fridge Sheet in ⚙ Settings "
+            return "Shared sync off — connect the Fridge Sheet in Settings "
                     + "to share this cookbook.";
         if (yourName().isEmpty())
-            return "Set your name in ⚙ Settings to start shared sync.";
+            return "Set your name in Settings to start shared sync.";
         long t = fridgePrefs().getLong("last_sync_at", 0);
         int dirty = store == null ? 0 : store.dirtyCount();
         if (t <= 0) return "Not synced yet as " + yourName() + ".";
@@ -2266,8 +2706,10 @@ public class MainActivity extends Activity {
     void refreshSyncStatusView() {
         try {
             View v = getWindow().getDecorView().findViewWithTag("syncStatus");
-            if (v instanceof TextView) ((TextView) v).setText(syncStatusText());
-            if (syncStatusView != null) syncStatusView.setText(syncStatusText());
+            if (v instanceof TextView)
+                ((TextView) v).setText("\u25cf  " + syncStatusText());
+            if (syncStatusView != null)
+                syncStatusView.setText("\u25cf  " + syncStatusText());
             if (settingsSyncView != null)
                 settingsSyncView.setText(syncStatusText());
         } catch (Exception ignored) {}
@@ -2284,7 +2726,7 @@ public class MainActivity extends Activity {
         try {
             if (!fridgeConfigured()) {
                 setSyncStatus("Shared sync off — connect the Fridge Sheet "
-                        + "in ⚙ Settings to share this cookbook.");
+                        + "in Settings to share this cookbook.");
                 if (manual) notConfiguredDialog("Shared cookbook sync");
                 return;
             }
@@ -2359,7 +2801,7 @@ public class MainActivity extends Activity {
             }}).start();
         } catch (Exception e) {
             Fetcher.log("sync start error: " + e);
-            toast("Couldn't start sync: " + e.getMessage());
+            toastLong("Couldn't start sync: " + e.getMessage());
         }
     }
 
@@ -2476,7 +2918,7 @@ public class MainActivity extends Activity {
             maybeSync("deeplink", true);
         } catch (Exception e) {
             Fetcher.log("deep link error: " + e);
-            toast("Couldn't open that recipe: " + e.getMessage());
+            toastLong("Couldn't open that recipe: " + e.getMessage());
         }
     }
 
@@ -2485,27 +2927,42 @@ public class MainActivity extends Activity {
     void promptNameDialog() {
         try {
             LinearLayout form = col();
-            form.setPadding(dp(16), dp(8), dp(16), dp(8));
+            form.setPadding(dp(20), dp(10), dp(20), dp(14));
             form.addView(text("This cookbook is shared through the Fridge "
                     + "Sheet. Who is using this device? The first person to "
                     + "sync a recipe owns it — only they can delete it. "
                     + "Everyone can still edit, favorite and add notes.",
                     15, INK));
+            form.addView(fieldLabel("Your name"));
             final EditText nameIn = new EditText(this);
             nameIn.setHint("Your name");
+            styleField(nameIn);
             nameIn.setSingleLine(true);
             form.addView(nameIn);
             LinearLayout chips = row();
-            for (final String preset : new String[]{"Matthew", "Kelly", "Fridge"}) {
+            final List<Button> presetBtns = new ArrayList<Button>();
+            final String[] presets = {"Matthew", "Kelly", "Fridge"};
+            for (int pi = 0; pi < presets.length; pi++) {
+                final String preset = presets[pi];
                 Button pc = chip(preset, false);
                 pc.setOnClickListener(new View.OnClickListener() {
-                    public void onClick(View v) { nameIn.setText(preset); }});
+                    public void onClick(View v) {
+                        nameIn.setText(preset);
+                        for (int k = 0; k < presetBtns.size(); k++)
+                            styleChip(presetBtns.get(k),
+                                    presets[k].equals(preset));
+                    }});
+                presetBtns.add(pc);
+                LinearLayout.LayoutParams plp = new LinearLayout.LayoutParams(0, -2, 1);
+                plp.setMargins(0, dp(4), pi == presets.length - 1 ? 0 : dp(6), dp(4));
+                pc.setLayoutParams(plp);
                 chips.addView(pc);
             }
             form.addView(chips);
-            new AlertDialog.Builder(this, R.style.DialogTheme)
+            ScrollView nameSv = new ScrollView(this); nameSv.addView(form);
+            showDlg(new AlertDialog.Builder(this, R.style.DialogTheme)
                     .setTitle("Your name")
-                    .setView(form)
+                    .setView(nameSv)
                     .setPositiveButton("Save & sync",
                             new DialogInterface.OnClickListener() {
                         public void onClick(DialogInterface d, int w) {
@@ -2519,10 +2976,10 @@ public class MainActivity extends Activity {
                             store.currentOwner = n;
                             maybeSync("name", true);
                         }})
-                    .setNegativeButton("Not now", null).show();
+                    .setNegativeButton("Not now", null));
         } catch (Exception e) {
             Fetcher.log("name prompt error: " + e);
-            toast("Couldn't open name prompt: " + e.getMessage());
+            toastLong("Couldn't open name prompt: " + e.getMessage());
         }
     }
 
@@ -2535,32 +2992,63 @@ public class MainActivity extends Activity {
     }
 
     LinearLayout section(String s) {
-        // Small-caps red section header with a printed rule, cookbook-page style
+        // Small-caps red section header over a red+gold double rule,
+        // printed cookbook-page style (matches the title rule).
         LinearLayout wrap = col();
-        wrap.setPadding(0, dp(18), 0, dp(4));
-        TextView t = text(s, 15, RED, true);
+        wrap.setPadding(0, dp(16), 0, dp(6));
+        TextView t = text(s, 14, RED, true);
         t.setTypeface(condensed());
-        t.setLetterSpacing(0.22f);
+        t.setLetterSpacing(0.24f);
+        t.setPadding(0, 0, 0, dp(4));
         wrap.addView(t);
         wrap.addView(rule(RED, 2));
+        wrap.addView(rule(GOLD, 1));
         return wrap;
     }
 
+    /** Pressed-state wrapper: every tappable surface darkens/tints
+     *  under the finger instead of sitting inert. */
+    StateListDrawable stateBg(GradientDrawable normal, GradientDrawable pressed) {
+        StateListDrawable s = new StateListDrawable();
+        s.addState(new int[]{android.R.attr.state_pressed}, pressed);
+        s.addState(new int[]{}, normal);
+        return s;
+    }
+
+    GradientDrawable tabBg(int fill, int stroke) {
+        GradientDrawable g = new GradientDrawable();
+        g.setColor(fill);
+        float r = dp(10), r2 = dp(3);
+        g.setCornerRadii(new float[]{r, r, r, r, r2, r2, r2, r2});
+        g.setStroke(Math.max(1, dp(1)), stroke);
+        return g;
+    }
+
+    void styleChip(Button b, boolean active) {
+        b.setTextColor(active ? Color.WHITE : DARKRED);
+        b.setBackground(stateBg(
+                tabBg(active ? RED : TANLIGHT, active ? DARKRED : BORDER),
+                tabBg(active ? DARKRED : PRESSEDPAGE, DARKRED)));
+    }
+
     Button chip(String label, boolean active) {
-        // Binder tab: active tab is cover-red, inactive is tan index card
+        // Binder tab: active tab is cover-red, inactive is a tan index
+        // card. 44dp tall so every chip is a real touch target.
         Button b = new Button(this);
         b.setText(label);
         b.setAllCaps(false);
         b.setTypeface(condensed());
-        b.setTextColor(active ? Color.WHITE : DARKRED);
-        GradientDrawable g = new GradientDrawable();
-        g.setColor(active ? RED : TANLIGHT);
-        float r = dp(8);
-        g.setCornerRadii(new float[]{r, r, r, r, 0, 0, 0, 0});
-        g.setStroke(Math.max(1, dp(1)), active ? DARKRED : TAN);
-        b.setBackground(g);
+        b.setTextSize(14);
+        b.setLetterSpacing(0.03f);
+        b.setMinHeight(dp(44));
+        b.setMinimumHeight(dp(44));
+        b.setMinWidth(0);
+        b.setMinimumWidth(0);
+        b.setSingleLine(true);
+        b.setPadding(dp(14), dp(8), dp(14), dp(8));
+        styleChip(b, active);
         LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(-2, -2);
-        lp.setMargins(dp(3), dp(6), dp(3), 0);
+        lp.setMargins(0, dp(4), dp(6), dp(4));
         b.setLayoutParams(lp);
         return b;
     }
@@ -2568,8 +3056,8 @@ public class MainActivity extends Activity {
     /** Compact pill for the Fridge list day rows (v1.6.1): cream page,
      *  red outline, small-caps red label. filled = red-tinted, used to
      *  flag a day that already has a note. Default Button min sizes
-     *  are zeroed so the pill hugs its label instead of rendering as
-     *  the old big beige block. */
+     *  are zeroed so the pill hugs its label; 40dp tall keeps it
+     *  compact beside the day name without being fiddly. */
     Button pillBtn(String label, boolean filled) {
         Button b = new Button(this);
         b.setText(label);
@@ -2580,37 +3068,85 @@ public class MainActivity extends Activity {
         b.setTextColor(filled ? DARKRED : RED);
         b.setMinWidth(0);
         b.setMinimumWidth(0);
-        b.setMinHeight(0);
-        b.setMinimumHeight(0);
-        b.setPadding(dp(10), dp(4), dp(10), dp(4));
-        b.setBackground(roundStroke(filled ? 0xFFF6D9D9 : PAGE, 999, RED, 1));
+        b.setMinHeight(dp(40));
+        b.setMinimumHeight(dp(40));
+        b.setPadding(dp(12), dp(6), dp(12), dp(6));
+        b.setBackground(stateBg(
+                roundStroke(filled ? PILLFILL : PAGE, 999, RED, 1),
+                roundStroke(PILLFILL, 999, DARKRED, 1)));
         LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(-2, -2);
         lp.setMargins(dp(6), dp(2), 0, dp(2));
         b.setLayoutParams(lp);
         return b;
     }
 
+    GradientDrawable primaryBg(boolean pressed) {
+        GradientDrawable g = new GradientDrawable(
+                GradientDrawable.Orientation.TOP_BOTTOM,
+                pressed ? new int[]{DARKRED, DARKRED}
+                        : new int[]{0xFFCE3238, RED});
+        g.setCornerRadius(dp(8));
+        g.setStroke(Math.max(1, dp(1)), DARKRED);
+        return g;
+    }
+
+    /** Primary action: filled cover red, white condensed label,
+     *  52dp tall, edges flush with the fields/cards around it. */
     Button bigBtn(String label, int color) {
         Button b = new Button(this);
         b.setText(label);
         b.setAllCaps(false);
         b.setTextColor(Color.WHITE);
         b.setTypeface(condensed());
-        b.setLetterSpacing(0.06f);
-        b.setTextSize(16);
-        b.setBackground(roundStroke(color, 4, DARKRED, 1));
+        b.setLetterSpacing(0.07f);
+        b.setTextSize(15);
+        b.setMinHeight(dp(52));
+        b.setMinimumHeight(dp(52));
+        b.setSingleLine(true);
+        b.setEllipsize(TextUtils.TruncateAt.END);
+        if (color == RED) {
+            b.setBackground(stateBg(primaryBg(false), primaryBg(true)));
+        } else {
+            b.setBackground(stateBg(roundStroke(color, 8, DARKRED, 1),
+                    roundStroke(DARKRED, 8, DARKRED, 1)));
+        }
+        b.setElevation(dp(2));
         LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(-1, -2);
-        lp.setMargins(dp(3), dp(6), dp(3), dp(6));
+        lp.setMargins(0, dp(4), 0, dp(4));
         b.setLayoutParams(lp);
-        b.setPadding(dp(12), dp(10), dp(12), dp(10));
+        b.setPadding(dp(16), dp(12), dp(16), dp(12));
         return b;
     }
 
+    /** Secondary action: cream fill, 1dp red outline, dark-red label. */
     Button outlineBtn(String label) {
         Button b = bigBtn(label, PAGE);
-        b.setTextColor(RED);
-        b.setBackground(roundStroke(PAGE, 4, RED, 2));
+        b.setTextColor(DARKRED);
+        b.setElevation(0);
+        b.setBackground(stateBg(roundStroke(PAGE, 8, RED, 1),
+                roundStroke(PILLFILL, 8, DARKRED, 1)));
         return b;
+    }
+
+    /** Destructive action: secondary shape, dark-red throughout, so
+     *  Delete/Clear never reads as just another button. */
+    Button dangerBtn(String label) {
+        Button b = outlineBtn(label);
+        b.setTextColor(DARKRED);
+        b.setBackground(stateBg(roundStroke(PAGE, 8, DARKRED, 1),
+                roundStroke(PILLFILL, 8, DARKRED, 1)));
+        return b;
+    }
+
+    /** Two side-by-side buttons: equal weight, 8dp gutter, outer
+     *  edges flush with the column. */
+    void pair(View a, View b) {
+        LinearLayout.LayoutParams la = new LinearLayout.LayoutParams(0, -2, 1);
+        la.setMargins(0, dp(4), dp(4), dp(4));
+        a.setLayoutParams(la);
+        LinearLayout.LayoutParams lb = new LinearLayout.LayoutParams(0, -2, 1);
+        lb.setMargins(dp(4), dp(4), 0, dp(4));
+        b.setLayoutParams(lb);
     }
 
     GradientDrawable round(int color, int radiusDp) {
@@ -2635,13 +3171,14 @@ public class MainActivity extends Activity {
         TextView t = new TextView(this);
         t.setText(s); t.setTextSize(sp); t.setTextColor(color);
         t.setTypeface(serif(bold));
-        t.setLineSpacing(0, 1.12f);
-        t.setPadding(0, dp(3), 0, dp(3));
+        t.setLineSpacing(0, 1.18f);
+        t.setPadding(0, dp(2), 0, dp(2));
         return t;
     }
 
     int dp(int v) { return (int) (v * getResources().getDisplayMetrics().density + 0.5f); }
-    void toast(String s) { Toast.makeText(this, s, Toast.LENGTH_LONG).show(); }
+    void toast(String s) { Toast.makeText(this, s, Toast.LENGTH_SHORT).show(); }
+    void toastLong(String s) { Toast.makeText(this, s, Toast.LENGTH_LONG).show(); }
     static String join(List<String> l) { StringBuilder b = new StringBuilder(); for (String s : l) b.append(s).append(" "); return b.toString(); }
     static String joinCats(List<String> l) {
         StringBuilder b = new StringBuilder();

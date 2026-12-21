@@ -443,3 +443,68 @@ blocks per day. Asked prettier Edit buttons, a NOTES button beside it
   VERSION for notes/clear-week writes (viewer + dishes keep working
   against the old script; notes just read as absent).
 - Backup: Recipe-Box-v1.6.0-code14-backup.apk.
+
+## v1.7.0 (Dec 20 2026) — commercial-grade UI polish pass
+Matthew: "Looks for any flaws in the UI and really polish it up overall.
+I want this looking like an expensive paid commercial app." Pure visual/
+interaction polish — no functional changes; every button/dialog path
+traced (56 click listeners, 22 dialogs, all now through one styling
+wrapper). Design system documented at the palette in MainActivity:
+type scale 28/18/16/14/13, 8dp spacing grid, primary = filled red
+52dp, secondary = cream/red-outline, destructive = dark-red outline,
+binder-tab chips 44dp, dialog typography (Playfair title, serif
+message, condensed buttons; destructive positive + neutral choices in
+dark red). Contrast audited: MUTED darkened #7A6A58 -> #6E5D49
+(5.1:1 -> 6.2:1 on page, 4.2:1 -> 5.1:1 on tan); every text color
+now clears WCAG AA on every surface it sits on; gold/tan are
+decorative-only. Pressed states on every tappable surface.
+Flaws found & fixed, by surface:
+- Header: subtitle double-spaced ("C O O K B O O K" + letterspacing);
+  gear/back/Fridge buttons under 44dp; no pressed feedback; added gold
+  foil edge rule; button pair edges now flush with the band padding.
+- Library: search field stock-styled vs the rest; chips could clip
+  (default Button min-width); category row gave no scroll hint (fading
+  edge added); sync line unaligned with its button; no recipe count;
+  empty states were a plain left-aligned paragraph (now ornament +
+  display headline + body, distinct empty vs no-match).
+- Cards: "Total …" printed twice (dotted leader + meta line); square
+  photo corners poked past the frame; 3dp corners vs everything else;
+  no elevation/pressed state; meta/category/source lines could wrap
+  ragged (now single-line ellipsis); 🏷 emoji -> small-caps red text.
+- Detail: Total duplicated again (meta + times line — second line now
+  only the Prep/Cook split); parse warning was plain red text (now a
+  tinted callout); play badge glyph off-center; scaler chips uneven
+  widths; ingredient rows ~34dp with no separators (now 48dp +
+  hairlines + pressed tint); disabled shopping button white-on-tan
+  2.3:1 (now muted-on-tanlight); Edit/Delete were small chips, Delete
+  indistinguishable and alpha-washed when disabled (now full secondary
+  + destructive pair, proper disabled style); step numbers same ink as
+  body (now dark-red bold); summary/byline spacing ragged.
+- Dialogs (all 22): stock Material title/message/buttons inside a
+  vintage app; form padding 16/8 inconsistent; paste-link field was a
+  bare EditText touching the dialog edges; manual/edit fields had no
+  labels; plan-dinner used stock list rows (now styled day buttons,
+  same callback); category dialog title embedded the full recipe title
+  (now "Categories" + subtitle); name-preset chips never moved their
+  highlight on tap; Settings had three competing red primaries and
+  plain-text section heads (now section rules, one primary: SYNC NOW);
+  fridge-settings status was bare text (now callout), Disconnect was a
+  chip (now destructive); shopping-picker unchecked rows were muted =
+  looked disabled (now full ink, selection in checkbox/fill/border);
+  fridge viewer: leading-space indents, 📖/📝/🎉 emoji, no day
+  separators, note was plain italic (now callout), CLEAR WEEK/CHECKED
+  read as secondary (now destructive), loading/error states plain;
+  day editor ✕ Delete chip -> pill, manual field unstyled; notes title
+  carried 📝; name prompt didn't scroll (landscape risk).
+- Glyphs: color emoji (🏷 📖 📝 🎉) removed everywhere; one text-glyph
+  set remains (★ ☆ ✓ ✎ › ⚠ ▶ ↻ ⌂ ⚙-header-only ✕ ● ✦). Linked dinner
+  entries are dark-red + › with a legend in the day editor.
+- Toasts: everything was LENGTH_LONG; confirmations now SHORT, errors
+  and long explanations stay LONG.
+- Theme XML: text/hint colors on-palette so stock surfaces match.
+Tests: 297/297 desktop unchanged (no logic touched; TestParser 42,
+TestVideo 25, TestFridge 95, TestBackup 36, TestSync 37,
+TestCategories 62). Backup: Recipe-Box-v1.6.1-code15-backup.apk.
+No emulator — visual confirmation is Matthew's screenshot; dialog
+title/message styling relies on framework ids (guarded lookups, theme
+fallback if absent).

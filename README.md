@@ -6,10 +6,13 @@ library. No blog life stories, no ads, no popups.
 
 ## Look
 
-Vintage cookbook UI (v1.3.0): Betty Crocker-style red cover header with
-white script title, cream pages, serif type (bundled Pacifico + Playfair
-Display, SIL OFL), binder-tab filters, table-of-contents library cards
-with dotted leaders, and printed-page recipe cards with red section rules.
+Vintage cookbook UI (v1.3.0, refined v1.7.0): Betty Crocker-style red
+cover header with white script title and gold foil edge, cream pages,
+serif type (bundled Pacifico + Playfair Display, SIL OFL), binder-tab
+filters, table-of-contents library cards with dotted leaders, and
+printed-page recipe cards with red-and-gold section rules. One design
+system throughout: 52dp primary buttons, 44dp chips, pressed states on
+every tappable surface, cookbook-styled dialogs, AA-contrast text.
 
 <!-- Screenshots: add library + recipe card screenshots here -->
 

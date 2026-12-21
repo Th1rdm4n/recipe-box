@@ -1,13 +1,22 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
+    <!-- v1.7.0 design system: cream page, cover-red accent, ink text.
+         Programmatic views carry most styling; the theme keeps stock
+         surfaces (dialogs, list items, text fields) on-palette. -->
     <style name="AppTheme" parent="android:Theme.Material.Light.NoActionBar">
         <item name="android:windowBackground">#FFF8E7</item>
         <item name="android:statusBarColor">#8F1D22</item>
         <item name="android:navigationBarColor">#8F1D22</item>
         <item name="android:colorAccent">#C1272D</item>
+        <item name="android:textColorPrimary">#2B2118</item>
+        <item name="android:textColorSecondary">#6E5D49</item>
+        <item name="android:textColorHint">#6E5D49</item>
     </style>
     <style name="DialogTheme" parent="android:Theme.Material.Light.Dialog.Alert">
         <item name="android:colorAccent">#C1272D</item>
         <item name="android:windowBackground">#FFFCF2</item>
+        <item name="android:textColorPrimary">#2B2118</item>
+        <item name="android:textColorSecondary">#6E5D49</item>
+        <item name="android:textColorHint">#6E5D49</item>
     </style>
 </resources>
