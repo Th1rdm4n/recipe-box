@@ -171,6 +171,118 @@ public class TestFridge {
                 && allDone.visibleShopping(false).isEmpty()
                 && allDone.visibleShopping(true).size() == 1, "");
 
+
+        // --- dinner entries (v1.6.0 shared spec) ---
+        // New shape: entries authoritative, menu joined, recipeId=first linked
+        FridgeSheet.Data multi = FridgeSheet.parseData(FridgeSheet.parseResponse(
+                "{\"ok\":true,\"shopping\":[],\"dinner\":["
+                + "{\"day\":\"Mon\",\"menu\":\"Tacos + Salad\",\"recipeId\":\"r-taco\","
+                + "\"entries\":[{\"name\":\"Tacos\",\"recipeId\":\"r-taco\"},"
+                + "{\"name\":\"Salad\"},{\"name\":\"Brownies\",\"recipeId\":\"r-brownie\"}]},"
+                + "{\"day\":\"Tue\",\"menu\":\"\",\"recipeId\":\"\",\"entries\":[]},"
+                + "{\"day\":\"Wed\",\"menu\":\"Stale menu\",\"recipeId\":\"r-stale\",\"entries\":[]}"
+                + "]}", 200));
+        check("entries parsed multi", multi.dinnerEntries[0].size() == 3
+                && multi.dinnerEntries[0].get(0).name.equals("Tacos")
+                && multi.dinnerEntries[0].get(0).linked()
+                && !multi.dinnerEntries[0].get(1).linked()
+                && multi.dinnerEntries[0].get(2).recipeId.equals("r-brownie"), "");
+        check("entries menu + first recipeId compat",
+                multi.dinner[0].equals("Tacos + Salad")
+                && multi.dinnerRecipeIds[0].equals("r-taco"), multi.dinner[0]);
+        check("entries empty day", multi.dinnerEntries[1].isEmpty()
+                && multi.dinner[1].isEmpty(), "");
+        check("entries empty overrides stale menu",
+                multi.dinnerEntries[2].isEmpty() && multi.dinner[2].isEmpty()
+                && multi.dinnerRecipeIds[2].isEmpty(), multi.dinner[2]);
+        check("dinnerDaysSet counts entry days", multi.dinnerDaysSet() == 1,
+                "" + multi.dinnerDaysSet());
+
+        // Legacy shape: menu+recipeId -> single entry; empty menu -> none
+        FridgeSheet.Data legacy = FridgeSheet.parseData(FridgeSheet.parseResponse(
+                "{\"ok\":true,\"shopping\":[],\"dinner\":["
+                + "{\"day\":\"Fri\",\"menu\":\"Pizza\",\"recipeId\":\"r-pizza\"},"
+                + "{\"day\":\"Sat\",\"menu\":\"Leftovers\"},"
+                + "{\"day\":\"Sun\",\"menu\":\"\",\"recipeId\":\"\"}]}", 200));
+        check("legacy single linked entry", legacy.dinnerEntries[4].size() == 1
+                && legacy.dinnerEntries[4].get(0).name.equals("Pizza")
+                && legacy.dinnerEntries[4].get(0).recipeId.equals("r-pizza"), "");
+        check("legacy unlinked entry", legacy.dinnerEntries[5].size() == 1
+                && !legacy.dinnerEntries[5].get(0).linked(), "");
+        check("legacy empty menu no entries", legacy.dinnerEntries[6].isEmpty(), "");
+
+        // entries as JSON string (Sheet column C shape) also parses
+        FridgeSheet.Data strEntries = FridgeSheet.parseData(FridgeSheet.parseResponse(
+                "{\"ok\":true,\"shopping\":[],\"dinner\":[{\"day\":\"Thu\","
+                + "\"menu\":\"Soup + Bread\",\"recipeId\":\"r-soup\","
+                + "\"entries\":\"[{\\\"name\\\":\\\"Soup\\\",\\\"recipeId\\\":\\\"r-soup\\\"},{\\\"name\\\":\\\"Bread\\\"}]\"}]}", 200));
+        check("entries json-string parsed", strEntries.dinnerEntries[3].size() == 2
+                && strEntries.dinnerEntries[3].get(1).name.equals("Bread"), "");
+
+        // add / replace / dedupe logic (PLAN DINNER)
+        java.util.List<FridgeSheet.DinnerEntry> day =
+                new java.util.ArrayList<FridgeSheet.DinnerEntry>(
+                        Arrays.asList(new FridgeSheet.DinnerEntry("Tacos", "r-taco")));
+        java.util.List<FridgeSheet.DinnerEntry> added = FridgeSheet.addEntry(day,
+                new FridgeSheet.DinnerEntry("Salad", ""));
+        check("add appends", added.size() == 2
+                && added.get(1).name.equals("Salad") && day.size() == 1, "");
+        check("add dedupe same recipeId",
+                FridgeSheet.addEntry(added,
+                        new FridgeSheet.DinnerEntry("Tacos again", "r-taco")) == null, "");
+        java.util.List<FridgeSheet.DinnerEntry> upgraded = FridgeSheet.addEntry(
+                Arrays.asList(new FridgeSheet.DinnerEntry("salad", "")),
+                new FridgeSheet.DinnerEntry("Salad", "r-salad"));
+        check("add upgrades same-name unlinked", upgraded.size() == 1
+                && upgraded.get(0).recipeId.equals("r-salad"), "");
+        check("replace all single", FridgeSheet.replaceEntries(
+                new FridgeSheet.DinnerEntry("Soup", "r-soup")).size() == 1, "");
+        check("containsRecipe", FridgeSheet.containsRecipe(added, "r-taco")
+                && !FridgeSheet.containsRecipe(added, "r-nope")
+                && !FridgeSheet.containsRecipe(added, ""), "");
+
+        // edit-dialog manual entries
+        java.util.List<FridgeSheet.DinnerEntry> edit =
+                FridgeSheet.copyEntries(added);
+        check("manual add", FridgeSheet.addManualEntry(edit, "Garlic bread")
+                && edit.size() == 3 && !edit.get(2).linked(), "");
+        check("manual dup rejected", !FridgeSheet.addManualEntry(edit, "garlic BREAD")
+                && edit.size() == 3, "");
+        check("manual blank rejected", !FridgeSheet.addManualEntry(edit, "  "), "");
+        edit.remove(0); // delete entry
+        check("delete entry", edit.size() == 2
+                && edit.get(0).name.equals("Salad"), "");
+        edit.clear(); // clear day
+        check("clear day", edit.isEmpty()
+                && FridgeSheet.menuText(edit).isEmpty()
+                && FridgeSheet.entriesJson(edit).equals("[]"), "");
+
+        // wire format: entriesJson + params + form body (POST)
+        java.util.List<FridgeSheet.DinnerEntry> wire = Arrays.asList(
+                new FridgeSheet.DinnerEntry("Mac & Cheese", "r-mac"),
+                new FridgeSheet.DinnerEntry("Salad", ""));
+        check("menuText joins +", FridgeSheet.menuText(wire)
+                .equals("Mac & Cheese + Salad"), FridgeSheet.menuText(wire));
+        check("firstRecipeId", FridgeSheet.firstRecipeId(wire).equals("r-mac")
+                && FridgeSheet.firstRecipeId(
+                        Arrays.asList(new FridgeSheet.DinnerEntry("X", ""))).isEmpty(), "");
+        String ej = FridgeSheet.entriesJson(wire);
+        check("entriesJson shape", ej.equals(
+                "[{\"name\":\"Mac & Cheese\",\"recipeId\":\"r-mac\"},"
+                + "{\"name\":\"Salad\"}]"), ej);
+        String[][] ep = FridgeSheet.dinnerEntriesParams(0, wire);
+        check("dinnerEntries params", ep[0][0].equals("day") && ep[0][1].equals("Mon")
+                && ep[1][0].equals("entries") && ep[1][1].equals(ej), "");
+        String form = FridgeSheet.buildFormBody("t", "dinnerEntries", ep);
+        check("dinnerEntries form encoded", form.contains("action=dinnerEntries")
+                && form.contains("day=Mon") && form.contains("Mac+%26+Cheese")
+                && !form.contains("Mac & Cheese"), form);
+        check("legacy fallback only 0-1 entries",
+                FridgeSheet.canLegacyFallback(edit)
+                && FridgeSheet.canLegacyFallback(
+                        Arrays.asList(new FridgeSheet.DinnerEntry("X", "")))
+                && !FridgeSheet.canLegacyFallback(wire), "");
+
         System.out.println(pass + " passed, " + fail + " failed");
         if (fail > 0) System.exit(1);
     }

@@ -24,6 +24,7 @@ import android.view.ViewGroup;
 import android.widget.Button;
 import android.widget.EditText;
 import android.widget.FrameLayout;
+import android.widget.HorizontalScrollView;
 import android.widget.ImageView;
 import android.widget.LinearLayout;
 import android.widget.ScrollView;
@@ -76,6 +77,8 @@ public class MainActivity extends Activity {
     Store store;
     Handler ui = new Handler(Looper.getMainLooper());
     String filter = "All", query = "", sort = "Recent";
+    String categoryFilter = Categories.ALL; // v1.6.0 library browse
+    ScrollView detailSv; String detailId = null; // scroll preservation
     String openId = null;
     double scaleFactor = 1.0;
     // Shared sync (v1.5.0)
@@ -220,6 +223,7 @@ public class MainActivity extends Activity {
     // ---------- Library ----------
     void showLibrary() {
         openId = null;
+        detailSv = null; detailId = null;
         LinearLayout root = col();
         root.setBackgroundColor(CREAM);
         root.addView(header("RECIPE BOX", true));
@@ -254,6 +258,25 @@ public class MainActivity extends Activity {
         }});
         chips.addView(sortBtn);
         pad.addView(chips);
+
+        // Category browse (v1.6.0): All + Matthew's ten + Uncategorized,
+        // each with its visible-card count, sideways-scrollable.
+        HorizontalScrollView catScroll = new HorizontalScrollView(this);
+        catScroll.setHorizontalScrollBarEnabled(false);
+        LinearLayout catChips = row();
+        for (final String cv : Categories.filterValues()) {
+            String label = (Categories.ALL.equals(cv) ? "All"
+                    : Categories.UNCATEGORIZED.equals(cv) ? "Uncategorized" : cv)
+                    + " (" + Categories.countFor(store.recipes, cv) + ")";
+            Button cc = chip(label, cv.equals(categoryFilter));
+            cc.setOnClickListener(new View.OnClickListener() {
+                public void onClick(View v) {
+                    categoryFilter = cv; showLibrary();
+                }});
+            catChips.addView(cc);
+        }
+        catScroll.addView(catChips);
+        pad.addView(catScroll);
 
         LinearLayout addRow = row();
         Button addUrl = bigBtn("+ Paste link", ORANGE);
@@ -294,8 +317,10 @@ public class MainActivity extends Activity {
         for (Recipe r : store.recipes) {
             if (r.deleted) continue; // tombstone: synced delete, hidden
             if (filter.equals("Favorites") && !r.favorite) continue;
+            if (!Categories.matches(r, categoryFilter)) continue;
             if (!q.isEmpty()) {
                 String hay = (r.title + " " + r.platform + " " + r.author + " " + r.keywords + " " + r.category + " " + r.cuisine + " "
+                        + join(r.categories) + " "
                         + join(r.ingredients)).toLowerCase(Locale.US);
                 if (!hay.contains(q)) continue;
             }
@@ -362,6 +387,8 @@ public class MainActivity extends Activity {
         txt.addView(toc);
         String meta = r.metaLine();
         if (!meta.isEmpty()) txt.addView(text(meta, 14, MUTED));
+        if (r.categories != null && !r.categories.isEmpty())
+            txt.addView(text("🏷 " + joinCats(r.categories), 13, RED));
         if (!r.summary.isEmpty()) {
             TextView sm = text(r.summary, 14, INK);
             sm.setMaxLines(2);
@@ -384,6 +411,10 @@ public class MainActivity extends Activity {
     void showDetail(String id) {
         final Recipe r = store.byId(id);
         if (r == null) { showLibrary(); return; }
+        // Rebuilding the same card (scaler, favorite, category edit)
+        // must not lose the cook's place; a different card starts top.
+        final int restoreScrollY = (detailSv != null && id.equals(detailId))
+                ? detailSv.getScrollY() : 0;
         LinearLayout root = col();
         root.setBackgroundColor(CREAM);
         root.addView(header("RECIPE CARD", false));
@@ -436,6 +467,30 @@ public class MainActivity extends Activity {
         if (!times.isEmpty()) pad.addView(text(times.trim(), 15, INK));
         if (!r.category.isEmpty() || !r.cuisine.isEmpty())
             pad.addView(text((r.category + " " + r.cuisine).trim(), 14, MUTED));
+        // Category chips (v1.6.0): tap a chip to browse that category
+        // in the library; EDIT opens the multi-select picker.
+        HorizontalScrollView catScroll = new HorizontalScrollView(this);
+        catScroll.setHorizontalScrollBarEnabled(false);
+        LinearLayout catRow = row();
+        catRow.setGravity(Gravity.CENTER_VERTICAL);
+        if (r.categories == null || r.categories.isEmpty()) {
+            catRow.addView(text("🏷 No categories yet", 14, MUTED));
+        } else {
+            for (final String cat : Categories.normalize(r.categories)) {
+                Button cc = chip(cat, false);
+                cc.setOnClickListener(new View.OnClickListener() {
+                    public void onClick(View v) {
+                        categoryFilter = cat; showLibrary();
+                    }});
+                catRow.addView(cc);
+            }
+        }
+        Button editCats = chip("✎ Categories", false);
+        editCats.setOnClickListener(new View.OnClickListener() {
+            public void onClick(View v) { categoryPickerDialog(r); }});
+        catRow.addView(editCats);
+        catScroll.addView(catRow);
+        pad.addView(catScroll);
         if (!r.nutrition.isEmpty()) pad.addView(text(r.nutrition, 14, MUTED));
         if (!r.parseNote.isEmpty()) pad.addView(text("⚠ " + r.parseNote, 14, ORANGE));
         if (r.platform.isEmpty() && !r.sourceUrl.isEmpty()
@@ -483,13 +538,18 @@ public class MainActivity extends Activity {
         if (r.ingredients.isEmpty()) pad.addView(text("No ingredients parsed.", 15, MUTED));
         for (int i = 0; i < r.ingredients.size(); i++) {
             final int idx = i;
-            final TextView t = text((checkedIng.contains(idx) ? "☑ " : "☐ ")
-                    + Scaler.scale(RecipeParser.cleanLine(r.ingredients.get(i)), scaleFactor), 16, INK);
+            final TextView t = text("", 16, INK);
             t.setPadding(dp(4), dp(7), dp(4), dp(7));
-            if (checkedIng.contains(idx)) t.setTextColor(MUTED);
+            renderIngredientRow(t, r, idx);
             t.setOnClickListener(new View.OnClickListener() { public void onClick(View v) {
-                if (checkedIng.contains(idx)) checkedIng.remove(idx); else checkedIng.add(idx);
-                showDetail(r.id);
+                // v1.6.0 scroll fix: this used to call showDetail(),
+                // rebuilding the whole screen in a fresh ScrollView at
+                // scrollY=0 — checking an ingredient mid-recipe threw
+                // the cook back to the top. Toggle + restyle this row
+                // only; nothing else on screen moves.
+                if (checkedIng.contains(idx)) checkedIng.remove(idx);
+                else checkedIng.add(idx);
+                renderIngredientRow(t, r, idx);
             }});
             pad.addView(t);
         }
@@ -599,6 +659,100 @@ public class MainActivity extends Activity {
         sv.addView(pad);
         root.addView(sv, new LinearLayout.LayoutParams(-1, 0, 1));
         setContentView(root);
+        detailSv = sv; detailId = id;
+        if (restoreScrollY > 0)
+            sv.post(new Runnable() { public void run() {
+                sv.scrollTo(0, restoreScrollY);
+            }});
+    }
+
+    /** Ingredient row render, in place (v1.6.0 scroll fix). */
+    void renderIngredientRow(TextView t, Recipe r, int idx) {
+        boolean checked = checkedIng.contains(idx);
+        t.setText((checked ? "☑ " : "☐ ")
+                + Scaler.scale(RecipeParser.cleanLine(
+                        r.ingredients.get(idx)), scaleFactor));
+        t.setTextColor(checked ? MUTED : INK);
+        t.setPaintFlags(checked
+                ? t.getPaintFlags() | Paint.STRIKE_THRU_TEXT_FLAG
+                : t.getPaintFlags() & ~Paint.STRIKE_THRU_TEXT_FLAG);
+    }
+
+    /** Category picker (v1.6.0): toggle chips, multi-select. Saving
+     *  marks the card hand-categorized, so auto-suggest never
+     *  overwrites the picks — including picking none. */
+    void categoryPickerDialog(final Recipe r) {
+        try {
+            final Set<String> selected = new HashSet<String>(
+                    Categories.normalize(r.categories));
+            LinearLayout form = col();
+            form.setPadding(dp(16), dp(8), dp(16), dp(8));
+            form.addView(text("Tap to toggle. A recipe can be in several "
+                    + "categories at once. Your picks win over the "
+                    + "auto-suggestions.", 14, MUTED));
+            LinearLayout grid = col();
+            final List<Button> buttons = new ArrayList<Button>();
+            LinearLayout gridRow = null;
+            for (int i = 0; i < Categories.IDS.length; i++) {
+                final String id = Categories.IDS[i];
+                if (i % 2 == 0) { gridRow = row(); grid.addView(gridRow); }
+                final Button b = chip(id, selected.contains(id));
+                styleCategoryChip(b, id, selected.contains(id));
+                b.setOnClickListener(new View.OnClickListener() {
+                    public void onClick(View v) {
+                        if (selected.contains(id)) selected.remove(id);
+                        else selected.add(id);
+                        styleCategoryChip(b, id, selected.contains(id));
+                    }});
+                buttons.add(b);
+                gridRow.addView(b, weight());
+            }
+            form.addView(grid);
+            Button suggest = outlineBtn("Use auto-suggestions");
+            suggest.setOnClickListener(new View.OnClickListener() {
+                public void onClick(View v) {
+                    selected.clear();
+                    selected.addAll(Categories.suggest(r));
+                    for (int i = 0; i < buttons.size(); i++)
+                        styleCategoryChip(buttons.get(i),
+                                Categories.IDS[i],
+                                selected.contains(Categories.IDS[i]));
+                }});
+            form.addView(suggest);
+            ScrollView sv = new ScrollView(this); sv.addView(form);
+            new AlertDialog.Builder(this, R.style.DialogTheme)
+                    .setTitle("Categories — " + r.title)
+                    .setView(sv)
+                    .setPositiveButton("Save", new DialogInterface.OnClickListener() {
+                        public void onClick(DialogInterface d, int w) {
+                            r.categories = Categories.normalize(
+                                    new ArrayList<String>(selected));
+                            r.categoriesManual = true;
+                            store.touchAndSave(r);
+                            Fetcher.log("categories set " + r.categories
+                                    + " manual=true");
+                            toast(r.categories.isEmpty()
+                                    ? "Categories cleared"
+                                    : "Categories: " + joinCats(r.categories));
+                            showDetail(r.id); // scroll preserved
+                            scheduleSync();
+                        }})
+                    .setNegativeButton("Cancel", null).show();
+        } catch (Exception e) {
+            Fetcher.log("category picker error: " + e);
+            toast("Couldn't open categories: " + e.getMessage());
+        }
+    }
+
+    void styleCategoryChip(Button b, String label, boolean active) {
+        b.setText((active ? "☑ " : "☐ ") + label);
+        b.setTextColor(active ? Color.WHITE : DARKRED);
+        GradientDrawable g = new GradientDrawable();
+        g.setColor(active ? RED : TANLIGHT);
+        float rad = dp(8);
+        g.setCornerRadii(new float[]{rad, rad, rad, rad, 0, 0, 0, 0});
+        g.setStroke(Math.max(1, dp(1)), active ? DARKRED : TAN);
+        b.setBackground(g);
     }
 
     @Override public void onBackPressed() {
@@ -957,30 +1111,46 @@ public class MainActivity extends Activity {
                 ui.post(new Runnable() { public void run() {
                     prog.dismiss();
                     if (isFinishing()) return;
-                    String existing = data.dinner[dayIdx];
-                    String existingId = data.dinnerRecipeIds[dayIdx];
-                    if (existing.equalsIgnoreCase(title) && r.id.equals(existingId)) {
-                        resultDialog("Dinner plan", "\"" + title + "\" is already planned for "
-                                + FridgeSheet.DAY_NAMES[dayIdx]
-                                + " and linked to this recipe. Nothing changed.");
-                    } else if (existing.equalsIgnoreCase(title)) {
-                        doSetDinner(r, dayIdx); // same menu, add the link
-                    } else if (!existing.isEmpty()) {
-                        new AlertDialog.Builder(MainActivity.this, R.style.DialogTheme)
-                                .setTitle(FridgeSheet.DAY_NAMES[dayIdx] + " already planned")
-                                .setMessage("\"" + existing + "\" is on the fridge for "
-                                        + FridgeSheet.DAY_NAMES[dayIdx]
-                                        + (existingId.isEmpty() ? ""
-                                                : " (linked to a recipe)")
-                                        + ".\n\nReplace it with \"" + title + "\"?")
-                                .setPositiveButton("Replace", new DialogInterface.OnClickListener() {
-                                    public void onClick(DialogInterface d, int w) {
-                                        doSetDinner(r, dayIdx);
-                                    }})
-                                .setNegativeButton("Keep existing", null).show();
-                    } else {
-                        doSetDinner(r, dayIdx);
+                    // v1.6.0: a day holds a list of entries. Empty day
+                    // sets directly; a planned day offers ADD TO DAY /
+                    // REPLACE ALL / CANCEL.
+                    final List<FridgeSheet.DinnerEntry> existing =
+                            FridgeSheet.copyEntries(data.dinnerEntries[dayIdx]);
+                    final FridgeSheet.DinnerEntry entry =
+                            new FridgeSheet.DinnerEntry(title, r.id);
+                    if (existing.isEmpty()) {
+                        doWriteDinner(r, dayIdx,
+                                FridgeSheet.replaceEntries(entry), null);
+                        return;
                     }
+                    StringBuilder msg = new StringBuilder();
+                    msg.append(FridgeSheet.DAY_NAMES[dayIdx])
+                            .append(" already has:\n");
+                    for (FridgeSheet.DinnerEntry e : existing)
+                        msg.append("• ").append(e.name)
+                                .append(e.linked() ? " 📖" : "").append("\n");
+                    msg.append("\nAdd \"").append(title)
+                            .append("\" to the day, or replace everything?");
+                    new AlertDialog.Builder(MainActivity.this, R.style.DialogTheme)
+                            .setTitle(FridgeSheet.DAY_NAMES[dayIdx] + " already planned")
+                            .setMessage(msg.toString())
+                            .setPositiveButton("ADD TO DAY", new DialogInterface.OnClickListener() {
+                                public void onClick(DialogInterface d, int w) {
+                                    List<FridgeSheet.DinnerEntry> next =
+                                            FridgeSheet.addEntry(existing, entry);
+                                    if (next == null) {
+                                        toast("\"" + title + "\" is already planned for "
+                                                + FridgeSheet.DAY_NAMES[dayIdx]);
+                                        return;
+                                    }
+                                    doWriteDinner(r, dayIdx, next, null);
+                                }})
+                            .setNeutralButton("REPLACE ALL", new DialogInterface.OnClickListener() {
+                                public void onClick(DialogInterface d, int w) {
+                                    doWriteDinner(r, dayIdx,
+                                            FridgeSheet.replaceEntries(entry), null);
+                                }})
+                            .setNegativeButton("CANCEL", null).show();
                 }});
             } catch (final Exception e) {
                 ui.post(new Runnable() { public void run() {
@@ -992,18 +1162,30 @@ public class MainActivity extends Activity {
         }}).start();
     }
 
-    void doSetDinner(final Recipe r, final int dayIdx) {
+    /**
+     * Write a whole dinner day's entries via dinnerEntries (v1.6.0;
+     * FridgeSheet falls back to legacy dinnerSet for 0-1 entry days
+     * against a pre-redeploy script). r is the card being planned, or
+     * null from the Fridge-list day editor. onDone runs on the UI
+     * thread after success (editor reloads its list); failures show a
+     * result dialog and still run onDone so views resync to reality.
+     */
+    void doWriteDinner(final Recipe r, final int dayIdx,
+                       final List<FridgeSheet.DinnerEntry> entries,
+                       final Runnable onDone) {
         final String url = fridgeUrl(), token = fridgeToken();
-        final String title = r.title.trim();
+        final String menu = FridgeSheet.menuText(entries);
         final AlertDialog prog = progressDialog("Setting dinner…",
-                FridgeSheet.DAY_NAMES[dayIdx] + ": " + title);
+                FridgeSheet.DAY_NAMES[dayIdx] + ": "
+                        + (menu.isEmpty() ? "(clearing the day)" : menu));
         new Thread(new Runnable() { public void run() {
             try {
                 // Push the card first so the fridge's dinner tap can find
                 // it by id; if sync fails the link still lands and the
                 // card follows on the next successful sync.
                 String syncNote = "";
-                if (r.dirty || r.owner == null || r.owner.trim().isEmpty()) {
+                if (r != null && (r.dirty || r.owner == null
+                        || r.owner.trim().isEmpty())) {
                     try { performSync(); }
                     catch (Exception e) {
                         syncNote = "\n\n(Recipe sync didn't finish — "
@@ -1012,22 +1194,34 @@ public class MainActivity extends Activity {
                                 + "connection is back.)";
                     }
                 }
-                FridgeSheet.setDinner(url, token, dayIdx, title, r.id);
-                Fetcher.log("fridge dinner set day=" + FridgeSheet.DAYS[dayIdx]
-                        + " recipeId=" + r.id);
+                FridgeSheet.setDinnerEntries(url, token, dayIdx, entries);
+                Fetcher.log("fridge dinner entries set day="
+                        + FridgeSheet.DAYS[dayIdx] + " entries="
+                        + entries.size() + " menu=" + menu);
                 final String note = syncNote;
                 ui.post(new Runnable() { public void run() {
                     prog.dismiss();
                     refreshSyncStatusView();
-                    resultDialog("Dinner plan", "✓ " + FridgeSheet.DAY_NAMES[dayIdx]
-                            + " dinner set to \"" + title + "\" — it'll show on "
-                            + "the fridge, linked to this recipe." + note);
+                    if (onDone != null) onDone.run();
+                    resultDialog("Dinner plan", entries.isEmpty()
+                            ? "✓ " + FridgeSheet.DAY_NAMES[dayIdx]
+                                    + " dinner cleared."
+                            : "✓ " + FridgeSheet.DAY_NAMES[dayIdx]
+                                    + " dinner: \"" + menu + "\" — it'll show "
+                                    + "on the fridge"
+                                    + (FridgeSheet.firstRecipeId(entries).isEmpty()
+                                            ? "." : ", linked recipes tap "
+                                                    + "straight to their cards.")
+                                    + note);
                 }});
             } catch (final Exception e) {
                 ui.post(new Runnable() { public void run() {
                     prog.dismiss();
-                    resultDialog("Dinner plan", "Couldn't set " + FridgeSheet.DAY_NAMES[dayIdx]
-                            + " dinner — nothing was changed.\n\n" + e.getMessage());
+                    if (onDone != null) onDone.run();
+                    resultDialog("Dinner plan", "Couldn't set "
+                            + FridgeSheet.DAY_NAMES[dayIdx]
+                            + " dinner — nothing was changed.\n\n"
+                            + e.getMessage());
                 }});
             }
         }}).start();
@@ -1543,7 +1737,7 @@ public class MainActivity extends Activity {
                 fridgePrefs().edit().putString("your_name", restoredName).apply();
                 store.currentOwner = restoredName;
             }
-            filter = "All"; query = "";
+            filter = "All"; query = ""; categoryFilter = Categories.ALL;
             showLibrary(); // refresh behind any open Settings dialog
             toast(msg + (fridgeConfigured() ? ""
                     : " Fridge not connected — reconnect it in Settings when ready."));
@@ -1612,17 +1806,41 @@ public class MainActivity extends Activity {
         body.removeAllViews();
         body.addView(section("DINNER THIS WEEK"));
         for (int i = 0; i < 7; i++) {
-            String menu = data.dinner[i].trim();
-            final String linkedId = data.dinnerRecipeIds[i];
-            TextView t = text(FridgeSheet.DAY_NAMES[i] + " — "
-                    + (menu.isEmpty() ? "(nothing planned)" : menu)
-                    + (linkedId.isEmpty() ? "" : "  📖 tap for recipe"),
-                    16, menu.isEmpty() ? MUTED : INK, !menu.isEmpty());
-            t.setPadding(dp(4), dp(5), dp(4), dp(5));
-            if (!linkedId.isEmpty())
-                t.setOnClickListener(new View.OnClickListener() {
-                    public void onClick(View v) { openRecipeById(linkedId); }});
-            body.addView(t);
+            final int dayIdx = i;
+            final List<FridgeSheet.DinnerEntry> entries =
+                    FridgeSheet.copyEntries(data.dinnerEntries[i]);
+            LinearLayout dayRow = row();
+            dayRow.setGravity(Gravity.CENTER_VERTICAL);
+            TextView dayLabel = text(FridgeSheet.DAY_NAMES[i], 16,
+                    entries.isEmpty() ? MUTED : INK, true);
+            dayRow.addView(dayLabel, weight());
+            Button editDay = chip("EDIT", false);
+            editDay.setContentDescription("Edit "
+                    + FridgeSheet.DAY_NAMES[i] + " dinner");
+            editDay.setOnClickListener(new View.OnClickListener() {
+                public void onClick(View v) {
+                    editDinnerDayDialog(body, dayIdx, entries);
+                }});
+            dayRow.addView(editDay);
+            body.addView(dayRow);
+            if (entries.isEmpty()) {
+                TextView none = text("    (nothing planned)", 15, MUTED);
+                none.setPadding(dp(4), dp(2), dp(4), dp(6));
+                body.addView(none);
+            }
+            for (final FridgeSheet.DinnerEntry e : entries) {
+                TextView t = text("    • " + e.name
+                        + (e.linked() ? "  📖" : ""), 16, INK);
+                t.setPadding(dp(4), dp(4), dp(4), dp(4));
+                if (e.linked()) {
+                    final String linkedId = e.recipeId;
+                    t.setOnClickListener(new View.OnClickListener() {
+                        public void onClick(View v) {
+                            openRecipeById(linkedId);
+                        }});
+                }
+                body.addView(t);
+            }
         }
         body.addView(section("SHOPPING LIST"));
         if (data.shopping.isEmpty()) {
@@ -1679,6 +1897,105 @@ public class MainActivity extends Activity {
             body.addView(clearBtn);
             body.addView(text("Clear checked deletes those rows from the shared "
                     + "Sheet for everyone (fridge + Kelly see them gone too).", 13, MUTED));
+        }
+    }
+
+    /**
+     * Edit one dinner day (v1.6.0): staged entry list — delete an
+     * entry, add a manual text entry, clear the day — then SAVE writes
+     * the whole day via dinnerEntries and reloads the Fridge list.
+     * CANCEL changes nothing on the Sheet. Linked entries carry 📖.
+     */
+    void editDinnerDayDialog(final LinearLayout body, final int dayIdx,
+                             List<FridgeSheet.DinnerEntry> current) {
+        try {
+            final List<FridgeSheet.DinnerEntry> working =
+                    FridgeSheet.copyEntries(current);
+            LinearLayout form = col();
+            form.setPadding(dp(16), dp(8), dp(16), dp(8));
+            final LinearLayout entriesBox = col();
+            form.addView(entriesBox);
+            final EditText manual = new EditText(this);
+            manual.setHint("Add a dish (plain text, e.g. Garlic bread)");
+            manual.setSingleLine(true);
+            form.addView(manual);
+            Button addManual = outlineBtn("ADD ENTRY");
+            addManual.setOnClickListener(new View.OnClickListener() {
+                public void onClick(View v) {
+                    String name = manual.getText().toString().trim();
+                    if (name.isEmpty()) {
+                        toast("Type a dish name first");
+                        return;
+                    }
+                    if (!FridgeSheet.addManualEntry(working, name)) {
+                        toast("\"" + name + "\" is already on "
+                                + FridgeSheet.DAY_NAMES[dayIdx]);
+                        return;
+                    }
+                    manual.setText("");
+                    renderEditEntries(entriesBox, working);
+                }});
+            form.addView(addManual);
+            Button clearDay = outlineBtn("CLEAR DAY");
+            clearDay.setOnClickListener(new View.OnClickListener() {
+                public void onClick(View v) {
+                    working.clear();
+                    renderEditEntries(entriesBox, working);
+                    toast(FridgeSheet.DAY_NAMES[dayIdx]
+                            + " cleared — tap SAVE to write it");
+                }});
+            form.addView(clearDay);
+            form.addView(text("📖 = linked recipe. Changes write to the "
+                    + "shared Sheet on SAVE; CANCEL leaves the day as-is.",
+                    13, MUTED));
+            renderEditEntries(entriesBox, working);
+            ScrollView sv = new ScrollView(this); sv.addView(form);
+            new AlertDialog.Builder(this, R.style.DialogTheme)
+                    .setTitle("Edit " + FridgeSheet.DAY_NAMES[dayIdx] + " dinner")
+                    .setView(sv)
+                    .setPositiveButton("SAVE", new DialogInterface.OnClickListener() {
+                        public void onClick(DialogInterface d, int w) {
+                            // A typed-but-not-added dish counts too.
+                            String pending = manual.getText().toString().trim();
+                            if (!pending.isEmpty())
+                                FridgeSheet.addManualEntry(working, pending);
+                            doWriteDinner(null, dayIdx,
+                                    FridgeSheet.copyEntries(working),
+                                    new Runnable() { public void run() {
+                                        loadFridgeView(body);
+                                    }});
+                        }})
+                    .setNegativeButton("CANCEL", null).show();
+        } catch (Exception e) {
+            Fetcher.log("edit dinner day error: " + e);
+            toast("Couldn't open day editor: " + e.getMessage());
+        }
+    }
+
+    void renderEditEntries(final LinearLayout box,
+                           final List<FridgeSheet.DinnerEntry> working) {
+        box.removeAllViews();
+        if (working.isEmpty()) {
+            box.addView(text("(nothing planned)", 15, MUTED));
+            return;
+        }
+        for (int i = 0; i < working.size(); i++) {
+            final int idx = i;
+            FridgeSheet.DinnerEntry e = working.get(i);
+            LinearLayout rowL = row();
+            rowL.setGravity(Gravity.CENTER_VERTICAL);
+            TextView t = text("• " + e.name + (e.linked() ? "  📖" : ""),
+                    16, INK);
+            rowL.addView(t, weight());
+            Button del = chip("✕ Delete", false);
+            del.setContentDescription("Remove " + e.name);
+            del.setOnClickListener(new View.OnClickListener() {
+                public void onClick(View v) {
+                    if (idx < working.size()) working.remove(idx);
+                    renderEditEntries(box, working);
+                }});
+            rowL.addView(del);
+            box.addView(rowL);
         }
     }
 
@@ -2134,6 +2451,14 @@ public class MainActivity extends Activity {
     int dp(int v) { return (int) (v * getResources().getDisplayMetrics().density + 0.5f); }
     void toast(String s) { Toast.makeText(this, s, Toast.LENGTH_LONG).show(); }
     static String join(List<String> l) { StringBuilder b = new StringBuilder(); for (String s : l) b.append(s).append(" "); return b.toString(); }
+    static String joinCats(List<String> l) {
+        StringBuilder b = new StringBuilder();
+        if (l != null) for (String c : l) {
+            if (b.length() > 0) b.append(" · ");
+            b.append(c);
+        }
+        return b.toString();
+    }
     static String joinLines(List<String> l) { StringBuilder b = new StringBuilder(); for (String s : l) b.append(s).append("\n"); return b.toString().trim(); }
     static List<String> splitLines(String s) {
         List<String> out = new ArrayList<String>();

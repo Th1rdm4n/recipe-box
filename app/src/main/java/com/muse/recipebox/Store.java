@@ -49,6 +49,16 @@ public class Store {
                     migrated = true;
                 }
                 if (r.owner == null) r.owner = "";
+                // v1.6.0 category migration: auto-tag cards that have
+                // no categories and were never hand-categorized (only
+                // fills empty lists; manual picks, incl. manual "none",
+                // are untouched). Marked dirty for sync but updatedAt
+                // is NOT bumped, so a newer manual edit from another
+                // device still wins last-write-wins.
+                if (Categories.applyAuto(r)) {
+                    r.dirty = true;
+                    migrated = true;
+                }
                 recipes.add(r);
             }
         } catch (Exception ignored) {}
@@ -127,12 +137,17 @@ public class Store {
                 r.ingredients = existing.ingredients;
                 r.instructions = existing.instructions;
             }
+            // Re-import must not wipe hand-picked categories with the
+            // fresh parse's empty list.
+            r.categories = existing.categories;
+            r.categoriesManual = existing.categoriesManual;
             r.cookedCount = existing.cookedCount;
             r.lastCooked = existing.lastCooked;
             r.savedDate = existing.savedDate;
             r.deleted = false; // re-adding a deleted link brings it back
             recipes.remove(existing);
             recipes.add(0, r);
+            Categories.applyAuto(r); // fills only if empty + not manual
             touch(r);
             save();
             return r;
@@ -141,6 +156,7 @@ public class Store {
             // Editing a card already in the store (manual edit): update in
             // place instead of adding a duplicate reference.
             if (r.savedDate == 0) r.savedDate = System.currentTimeMillis();
+            Categories.applyAuto(r);
             touch(r);
             save();
             return r;
@@ -149,6 +165,7 @@ public class Store {
         if (r.savedDate == 0) r.savedDate = System.currentTimeMillis();
         r.deleted = false;
         recipes.add(0, r);
+        Categories.applyAuto(r);
         touch(r);
         save();
         return r;

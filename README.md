@@ -29,6 +29,17 @@ with dotted leaders, and printed-page recipe cards with red section rules.
   ½×/1×/2×/3× ingredient scaler, tap-to-strike ingredient checklist,
   numbered steps, notes, favorites, mark-cooked counter, share as text.
 - **Library** — search, All/Favorites/Recent filters, sorting, image cache.
+- **Categories (v1.6.0)** — desserts, condiments, breakfast, sides,
+  chicken, pork, steak, seafood, sandwich, coffee. A recipe can be in
+  several at once (chicken + sandwich). Browse by category from the
+  counted chips row in the library (All + each category +
+  Uncategorized); tap a card's **✎ Categories** to pick by hand, or tap
+  a category chip on the card to browse it. New and existing
+  uncategorized recipes are auto-tagged from title/ingredient keywords
+  (salmon → seafood, espresso → coffee, cake → desserts, ...); hand
+  picks — including picking none — are never overwritten. Categories
+  sync with the shared cookbook and ride in backups; old backups
+  without them auto-tag on restore.
 - **Fridge Hub button** — the header's filled **⌂ FRIDGE HUB** button
   (library and recipe card) launches the companion
   [Fridge Hub](https://github.com/Th1rdm4n/fridge-hub) app, so a fridge
@@ -43,9 +54,14 @@ with dotted leaders, and printed-page recipe cards with red section rules.
   header's **Fridge list** button). Then a recipe card gets
   **ADD TO SHOPPING LIST** (checklist of the ingredients at the current
   ½×/1×/2×/3× scale; items already on the shared list are skipped) and
-  **PLAN DINNER** (pick Mon–Sun, confirms before overwriting an existing
-  menu, and links that day to the recipe so the fridge can tap straight
-  to the card). URL/token live only in the phone's app preferences.
+  **PLAN DINNER** (pick Mon–Sun; a day can hold several dishes — if the
+  day already has entries you choose **ADD TO DAY** or **REPLACE ALL**,
+  and linked dishes tap straight to their cards from the fridge). The
+  **Fridge list** viewer edits any day directly (**EDIT** per day: add a
+  plain-text dish, delete an entry, clear the day). Multi-dish days
+  need the current Fridge Hub `Code.gs` redeployed; single-dish
+  planning keeps working against the old script. URL/token live only
+  in the phone's app preferences.
 - **Shared cookbook sync (v1.5.0, optional)** — with the Fridge Sheet
   connected and **Your name** set in ⚙ Settings, every recipe syncs to a
   `Recipes` tab in the same shared Sheet, so all phones and the fridge
@@ -101,11 +117,14 @@ Requires JDK + Android SDK build-tools 34 / platform android-34, with
 `~/workspace/tools/android-env.sh` — adjust for your machine) and a debug
 keystore at `~/.android/debug.keystore`. minSdk 26, targetSdk 34.
 
-Desktop tests run on a plain JVM with an org.json jar:
-`tests/TestParser.java` (42 checks), `tests/TestVideo.java` (25),
-`tests/TestFridge.java` (53 — Fridge Sheet URL encoding, dedupe, response
-parsing), and `tests/TestBackup.java` (36 — backup round-trip, secret
-exclusion, wrong-app/corrupt rejection, merge dedupe).
+Desktop tests run on a plain JVM with an org.json jar (280 checks):
+`tests/TestParser.java` (42), `tests/TestVideo.java` (25),
+`tests/TestFridge.java` (78 — Fridge Sheet URL encoding, dedupe, response
+and dinner-entries parsing, add/replace/dedupe), `tests/TestBackup.java`
+(36 — backup round-trip, secret exclusion, wrong-app/corrupt rejection,
+merge dedupe), `tests/TestSync.java` (37), and
+`tests/TestCategories.java` (62 — keyword auto-suggest, manual override,
+filter/counts, category JSON/backup round-trip).
 
 ## License
 

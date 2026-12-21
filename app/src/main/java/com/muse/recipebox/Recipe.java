@@ -42,6 +42,13 @@ public class Recipe {
     public List<String> ingredients = new ArrayList<String>();
     public List<String> instructions = new ArrayList<String>();
     public List<String> tags = new ArrayList<String>();
+    // Categories (v1.6.0): multi-select from Categories.IDS. Rides in the
+    // card JSON, so it syncs and backs up with everything else; old
+    // cards/backups without the fields read empty + auto-suggest.
+    // categoriesManual = user picked them (even "none"); auto-suggest
+    // then never touches this card again.
+    public List<String> categories = new ArrayList<String>();
+    public boolean categoriesManual = false;
 
     public JSONObject toJson() {
         JSONObject o = new JSONObject();
@@ -59,6 +66,8 @@ public class Recipe {
             o.put("ingredients", new JSONArray(ingredients));
             o.put("instructions", new JSONArray(instructions));
             o.put("tags", new JSONArray(tags));
+            o.put("categories", new JSONArray(Categories.normalize(categories)));
+            o.put("categoriesManual", categoriesManual);
         } catch (Exception ignored) {}
         return o;
     }
@@ -82,6 +91,14 @@ public class Recipe {
         r.ingredients = toList(o.optJSONArray("ingredients"), false);
         r.instructions = toList(o.optJSONArray("instructions"), true);
         r.tags = toList(o.optJSONArray("tags"));
+        // Unknown ids dropped, canonical order; missing field (old
+        // backup / pre-v1.6 card) -> empty, auto-suggested on load.
+        List<String> rawCats = new ArrayList<String>();
+        JSONArray ca = o.optJSONArray("categories");
+        if (ca != null) for (int i = 0; i < ca.length(); i++)
+            rawCats.add(ca.optString(i, ""));
+        r.categories = Categories.normalize(rawCats);
+        r.categoriesManual = o.optBoolean("categoriesManual");
         return r;
     }
 
@@ -121,6 +138,14 @@ public class Recipe {
         if (!summary.isEmpty()) b.append(summary).append("\n");
         String meta = metaLine();
         if (!meta.isEmpty()) b.append(meta).append("\n");
+        if (categories != null && !categories.isEmpty()) {
+            b.append("Categories: ");
+            for (int i = 0; i < categories.size(); i++) {
+                if (i > 0) b.append(", ");
+                b.append(categories.get(i));
+            }
+            b.append("\n");
+        }
         b.append("\nINGREDIENTS\n");
         for (String i : ingredients) b.append("• ").append(i).append("\n");
         b.append("\nINSTRUCTIONS\n");

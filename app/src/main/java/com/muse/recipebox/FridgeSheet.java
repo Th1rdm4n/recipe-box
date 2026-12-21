@@ -20,7 +20,16 @@ import java.util.zip.GZIPInputStream;
  * (fridge-hub/apps-script/Code.gs). All actions are token-gated GETs
  * answered with JSON after a 302 redirect:
  *   ?token=T&action=get                    -> {ok, shopping:[{row,item,done,by}],
- *                                              dinner:[{day,menu,recipeId}]}
+ *                                              dinner:[{day,menu,recipeId,
+ *                                              entries:[{name,recipeId?}]}]}
+ *   action=dinnerEntries (POST form)       -> {ok, day, menu, recipeId,
+ *                                              entries:[...]}  (v1.6.0)
+ * Dinner day = list of entries {name, recipeId?} (v1.6.0 shared spec):
+ * Sheet column B menu = names joined " + ", column C = JSON array of
+ * entries (authoritative when present). get's recipeId = first linked
+ * entry, for old clients. Old dinner/dinnerSet single writes still
+ * work server-side; dinnerEntries is POST form like recipeUpsert so a
+ * long entry list never risks GET URL length.
  *   ?token=T&action=add&item=X&by=Y        -> {ok, row, item}
  *   ?token=T&action=dinnerSet&day=Mon&menu=X&recipeId=<uuid or "">
  *                                          -> {ok, day, menu, recipeId}
@@ -58,14 +67,36 @@ public class FridgeSheet {
         public int row;
     }
 
+    /** One dish on a dinner day (v1.6.0): a name, optionally linked to
+     *  a Recipe Box card by UUID (recipeId "" = plain text entry). */
+    public static class DinnerEntry {
+        public String name = "";
+        public String recipeId = "";
+        public DinnerEntry() {}
+        public DinnerEntry(String name, String recipeId) {
+            this.name = name == null ? "" : name.trim();
+            this.recipeId = recipeId == null ? "" : recipeId.trim();
+        }
+        public boolean linked() { return recipeId != null && !recipeId.trim().isEmpty(); }
+        public DinnerEntry copy() { return new DinnerEntry(name, recipeId); }
+    }
+
     public static class Data {
         public final List<Item> shopping = new ArrayList<Item>();
         public final String[] dinner = new String[7]; // Mon..Sun, "" = blank
-        /** Recipe Box UUID linked to each day, "" = plain menu text. */
+        /** Recipe Box UUID linked to each day, "" = plain menu text.
+         *  v1.6.0: first linked entry's id (old-client compat). */
         public final String[] dinnerRecipeIds = new String[7];
+        /** v1.6.0: the day's entries, Mon..Sun. Authoritative; dinner[]
+         *  menu text is their names joined " + ". */
+        @SuppressWarnings("unchecked")
+        public final List<DinnerEntry>[] dinnerEntries = new List[7];
 
         Data() {
-            for (int i = 0; i < 7; i++) { dinner[i] = ""; dinnerRecipeIds[i] = ""; }
+            for (int i = 0; i < 7; i++) {
+                dinner[i] = ""; dinnerRecipeIds[i] = "";
+                dinnerEntries[i] = new ArrayList<DinnerEntry>();
+            }
         }
 
         /** Titles of unchecked shopping items — the dedupe set. */
@@ -98,7 +129,8 @@ public class FridgeSheet {
 
         public int dinnerDaysSet() {
             int n = 0;
-            for (String m : dinner) if (!m.trim().isEmpty()) n++;
+            for (int i = 0; i < 7; i++)
+                if (!dinnerEntries[i].isEmpty() || !dinner[i].trim().isEmpty()) n++;
             return n;
         }
     }
@@ -217,12 +249,168 @@ public class FridgeSheet {
                 String day = o.optString("day").trim();
                 for (int k = 0; k < 7; k++)
                     if (DAYS[k].equalsIgnoreCase(day)) {
-                        d.dinner[k] = o.optString("menu").trim();
-                        d.dinnerRecipeIds[k] = o.optString("recipeId").trim();
+                        String menu = o.optString("menu").trim();
+                        String recipeId = o.optString("recipeId").trim();
+                        // v1.6.0 shared spec: entries authoritative
+                        // when present; else legacy menu+recipeId is a
+                        // single entry; empty menu = no entries.
+                        List<DinnerEntry> entries = parseEntriesField(o);
+                        if (entries == null) {
+                            entries = new ArrayList<DinnerEntry>();
+                            if (!menu.isEmpty())
+                                entries.add(new DinnerEntry(menu, recipeId));
+                        }
+                        d.dinnerEntries[k] = entries;
+                        d.dinner[k] = entries.isEmpty() ? ""
+                                : (!menu.isEmpty() ? menu : menuText(entries));
+                        d.dinnerRecipeIds[k] = firstRecipeId(entries);
+                        if (d.dinnerRecipeIds[k].isEmpty() && entries.isEmpty())
+                            d.dinnerRecipeIds[k] = "";
                     }
             }
         }
         return d;
+    }
+
+
+    // ---------- dinner entries (v1.6.0, pure / desktop-tested) ----------
+
+    /** Entries field from a get-response day object: a JSON array of
+     *  {name, recipeId?} (a JSON string of the same is also accepted,
+     *  mirroring the Sheet's column C). Null when the field is absent
+     *  (legacy response); an empty list when present-but-empty, which
+     *  is authoritative — the day is cleared even if menu text lingers. */
+    public static List<DinnerEntry> parseEntriesField(JSONObject dayObj) {
+        if (dayObj == null || !dayObj.has("entries")
+                || dayObj.isNull("entries")) return null;
+        Object v = dayObj.opt("entries");
+        JSONArray arr = null;
+        if (v instanceof JSONArray) arr = (JSONArray) v;
+        else if (v instanceof String) {
+            String t = ((String) v).trim();
+            if (t.isEmpty()) return new ArrayList<DinnerEntry>();
+            try { arr = new JSONArray(t); }
+            catch (Exception e) { return null; } // unreadable -> legacy
+        }
+        if (arr == null) return null;
+        List<DinnerEntry> out = new ArrayList<DinnerEntry>();
+        for (int i = 0; i < arr.length(); i++) {
+            JSONObject o = arr.optJSONObject(i);
+            if (o == null) {
+                String name = arr.optString(i, "").trim();
+                if (!name.isEmpty()) out.add(new DinnerEntry(name, ""));
+                continue;
+            }
+            String name = o.optString("name").trim();
+            if (name.isEmpty()) continue;
+            out.add(new DinnerEntry(name, o.optString("recipeId").trim()));
+        }
+        return out;
+    }
+
+    public static List<DinnerEntry> copyEntries(List<DinnerEntry> in) {
+        List<DinnerEntry> out = new ArrayList<DinnerEntry>();
+        if (in != null) for (DinnerEntry e : in)
+            if (e != null && !e.name.trim().isEmpty()) out.add(e.copy());
+        return out;
+    }
+
+    /** Sheet column B text: entry names joined " + ". */
+    public static String menuText(List<DinnerEntry> entries) {
+        StringBuilder b = new StringBuilder();
+        if (entries != null) for (DinnerEntry e : entries) {
+            if (e == null || e.name.trim().isEmpty()) continue;
+            if (b.length() > 0) b.append(" + ");
+            b.append(e.name.trim());
+        }
+        return b.toString();
+    }
+
+    /** First linked recipeId (old-client compat field), "" if none. */
+    public static String firstRecipeId(List<DinnerEntry> entries) {
+        if (entries != null) for (DinnerEntry e : entries)
+            if (e != null && e.linked()) return e.recipeId.trim();
+        return "";
+    }
+
+    public static boolean containsRecipe(List<DinnerEntry> entries, String recipeId) {
+        if (entries == null || recipeId == null || recipeId.trim().isEmpty())
+            return false;
+        for (DinnerEntry e : entries)
+            if (e != null && recipeId.trim().equals(e.recipeId.trim()))
+                return true;
+        return false;
+    }
+
+    /**
+     * ADD TO DAY: append entry to a copy of existing. Returns null when
+     * the same recipeId is already on the day (caller toasts "already
+     * planned"). A same-name unlinked entry is upgraded in place to the
+     * linked entry instead of duplicating the dish.
+     */
+    public static List<DinnerEntry> addEntry(List<DinnerEntry> existing,
+                                             DinnerEntry entry) {
+        if (entry == null || entry.name.trim().isEmpty())
+            return copyEntries(existing);
+        if (entry.linked() && containsRecipe(existing, entry.recipeId))
+            return null;
+        List<DinnerEntry> out = copyEntries(existing);
+        for (int i = 0; i < out.size(); i++) {
+            DinnerEntry e = out.get(i);
+            if (!e.linked() && e.name.trim().equalsIgnoreCase(entry.name.trim())) {
+                out.set(i, entry.copy());
+                return out;
+            }
+        }
+        out.add(entry.copy());
+        return out;
+    }
+
+    /** REPLACE ALL: the day becomes just this entry. */
+    public static List<DinnerEntry> replaceEntries(DinnerEntry entry) {
+        List<DinnerEntry> out = new ArrayList<DinnerEntry>();
+        if (entry != null && !entry.name.trim().isEmpty()) out.add(entry.copy());
+        return out;
+    }
+
+    /** Edit-dialog manual entry: append plain text; false = blank or an
+     *  exact (case-insensitive) duplicate already on the day. */
+    public static boolean addManualEntry(List<DinnerEntry> entries, String name) {
+        String n = name == null ? "" : name.trim();
+        if (entries == null || n.isEmpty()) return false;
+        for (DinnerEntry e : entries)
+            if (e.name.trim().equalsIgnoreCase(n)) return false;
+        entries.add(new DinnerEntry(n, ""));
+        return true;
+    }
+
+    /** JSON array string for the dinnerEntries write / Sheet column C.
+     *  recipeId included only when linked ({name, recipeId?} spec). */
+    public static String entriesJson(List<DinnerEntry> entries) {
+        JSONArray arr = new JSONArray();
+        if (entries != null) for (DinnerEntry e : entries) {
+            if (e == null || e.name.trim().isEmpty()) continue;
+            JSONObject o = new JSONObject();
+            try {
+                o.put("name", e.name.trim());
+                if (e.linked()) o.put("recipeId", e.recipeId.trim());
+            } catch (Exception ignored) {}
+            arr.put(o);
+        }
+        return arr.toString();
+    }
+
+    public static String[][] dinnerEntriesParams(int dayIdx,
+                                                 List<DinnerEntry> entries) {
+        return new String[][]{{"day", DAYS[dayIdx]},
+                {"entries", entriesJson(entries)}};
+    }
+
+    /** Pre-redeploy fallback: a day of 0-1 entries can still be written
+     *  through the old dinnerSet action, so PLAN DINNER keeps working
+     *  until the new Code.gs is deployed. Multi-entry days cannot. */
+    public static boolean canLegacyFallback(List<DinnerEntry> entries) {
+        return entries == null || copyEntries(entries).size() <= 1;
     }
 
     // ---------- network (blocking; off the UI thread) ----------
@@ -251,6 +439,38 @@ public class FridgeSheet {
     public static String[][] dinnerParams(int dayIdx, String menu, String recipeId) {
         return new String[][]{{"day", DAYS[dayIdx]}, {"menu", menu == null ? "" : menu},
                 {"recipeId", recipeId == null ? "" : recipeId.trim()}};
+    }
+
+    /**
+     * Write a whole dinner day as entries (v1.6.0, POST form). Needs
+     * the new Code.gs; if the deployment predates dinnerEntries and
+     * the day fits the old single-menu shape (0-1 entries), falls back
+     * to dinnerSet so planning keeps working before the redeploy.
+     * Multi-entry days against an old deployment throw with the
+     * redeploy instruction and change nothing.
+     */
+    public static void setDinnerEntries(String base, String token, int dayIdx,
+                                        List<DinnerEntry> entries) throws Exception {
+        List<DinnerEntry> clean = copyEntries(entries);
+        try {
+            callPost(base, token, "dinnerEntries",
+                    dinnerEntriesParams(dayIdx, clean));
+        } catch (Exception e) {
+            String m = e.getMessage() == null ? "" : e.getMessage();
+            boolean oldScript = m.contains("Unknown action")
+                    || m.contains("web page instead of data");
+            if (!oldScript) throw e;
+            if (!canLegacyFallback(clean))
+                throw new FridgeException("Multiple dishes per day needs the "
+                        + "new Fridge Sheet script. Paste the new Code.gs in "
+                        + "Apps Script and redeploy as a NEW VERSION (same "
+                        + "/exec URL, same token), then try again. Nothing "
+                        + "was changed.");
+            Fetcher.log("fridge dinnerEntries unsupported, legacy fallback day="
+                    + DAYS[dayIdx] + " entries=" + clean.size());
+            setDinner(base, token, dayIdx, menuText(clean),
+                    firstRecipeId(clean));
+        }
     }
 
     // ---------- shared cookbook sync (v1.5.0) ----------
@@ -449,7 +669,7 @@ public class FridgeSheet {
             boolean sendBody = post;
             for (int hop = 0; hop < 6; hop++) {
                 c = (HttpURLConnection) new URL(current).openConnection();
-                c.setRequestProperty("User-Agent", "RecipeBox/1.5.0 (Android)");
+                c.setRequestProperty("User-Agent", "RecipeBox/1.6.0 (Android)");
                 c.setRequestProperty("Accept", "application/json");
                 c.setRequestProperty("Accept-Encoding", "gzip");
                 c.setConnectTimeout(12000);

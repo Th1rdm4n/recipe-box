@@ -137,7 +137,12 @@ public class Backup {
             if (o == null)
                 throw new Exception("Recipe #" + (i + 1) + " in that backup is damaged — "
                         + "nothing was restored.");
-            p.recipes.add(Recipe.fromJson(o));
+            Recipe r = Recipe.fromJson(o);
+            // Old backups have no categories field: auto-suggest from
+            // title/ingredients (manual picks in newer backups, incl.
+            // manual "none", are never overwritten).
+            Categories.applyAuto(r);
+            p.recipes.add(r);
         }
         ensureIds(p.recipes);
         return p;

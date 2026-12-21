@@ -352,3 +352,53 @@ shared; a dinner day can link to a recipe.
   Matthew/Kelly's (name prompt, sync status, non-owner delete, dinner
   link tap from fridge).
 - Backup: Recipe-Box-v1.4.5-code12-backup.apk.
+
+## v1.6.0 (Dec 20, 2026) — scroll fix, categories, multi-dish dinner days
+Matthew: "When u click on check boxes in a recipe card, the screen
+resets to the top" + categories + multiple recipes per dinner day.
+- SCROLL FIX root cause: ingredient row click toggled checkedIng then
+  called showDetail(), rebuilding the whole screen in a fresh
+  ScrollView at scrollY=0. Now renderIngredientRow() restyles the one
+  row in place (☑/☐, muted + strikethrough); no re-render. Same-card
+  rebuilds that remain (scaler/favorite/cooked/category save) capture
+  and restore the detail ScrollView scrollY (detailSv/detailId).
+- Categories (Categories.java): exact set desserts, condiments,
+  breakfast, sides, chicken, pork, steak, seafood, sandwich, coffee;
+  multi per recipe. Card JSON gains "categories" array +
+  "categoriesManual" (syncs + backs up, no format bump; old
+  cards/backups read empty). Library counted chips row (All + ten +
+  Uncategorized, sideways scroll) filters browse; card shows category
+  chips (tap = browse that category) + ✎ Categories picker (toggle
+  chips, Use auto-suggestions, Save). Auto-suggest: title/schema
+  keywords full map, ingredients distinctive mains only, word
+  boundaries (hamburger≠ham, eggplant≠egg), broth/stock + fish-sauce
+  blanking, coffee cake→desserts, ham steak→pork, steak sauce→
+  condiments. applyAuto fills ONLY empty + non-manual (manual "none"
+  sticks). First-launch migration in Store.load auto-tags existing
+  uncategorized, dirty for sync, updatedAt NOT bumped (newer manual
+  edit elsewhere still wins LWW). Import/manual save auto-tag;
+  re-import preserves hand picks. Backup.parse auto-tags old backups.
+- Dinner entries (shared spec with Fridge Hub + Code.gs): day = list
+  of {name, recipeId?}; Sheet B menu = names joined " + ", C = JSON
+  entries (authoritative); get returns entries + recipeId=first
+  linked (old-client compat). Client parse: entries if present (array
+  or JSON string; empty = cleared even if menu lingers), else legacy
+  menu+recipeId single entry, empty menu = none. Write =
+  dinnerEntries POST form (day + entries JSON string); against a
+  pre-redeploy script, 0-1 entry days fall back to legacy dinnerSet,
+  multi-entry throws the redeploy instruction and changes nothing.
+  REQUIRES new Code.gs redeployed as NEW VERSION for multi-dish days.
+- PLAN DINNER: fetch day first; empty sets directly; planned day
+  dialog lists entries (📖 = linked) with ADD TO DAY / REPLACE ALL /
+  CANCEL. ADD dedupes same recipeId (toast "already planned") and
+  upgrades a same-name unlinked entry in place. Card syncs first as
+  before so fridge taps resolve.
+- Fridge list viewer: per-day EDIT -> staged editor (delete entry,
+  add manual text entry, CLEAR DAY, SAVE writes dinnerEntries +
+  reloads; CANCEL touches nothing; typed-but-unadded dish counts on
+  SAVE). Entries listed per day, 📖 linked entries tap to the card.
+- Tests: 280/280 desktop (TestParser 42, TestVideo 25, TestFridge 78
+  incl. 25 new dinner-entry checks, TestBackup 36, TestSync 37,
+  TestCategories 62 new). No emulator — dialogs traced in code,
+  on-device tap test is Matthew's.
+- Backup: Recipe-Box-v1.5.0-code13-backup.apk.
