@@ -300,3 +300,55 @@ unchecked them. His v1.4.1 log success meant he had un-tapped the rest.
 - Backup: Recipe-Box-v1.4.4-code11-backup.apk.
 - Tests: 156/156 (TestParser 42, TestVideo 25, TestFridge 53 incl. 8 new
   picker checks, TestBackup 36). No emulator — tap test is Matthew's.
+
+## v1.5.0 (Dec 20, 2026) — shared cookbook sync via the Fridge Sheet
+Matthew/Kelly/fridge Duet share one cookbook through the same Apps Script
+Sheet (canonical backend: fridge-hub/apps-script/Code.gs, Recipes tab).
+Decisions: delete only by the person who added it; favorites/notes/cooked
+shared; a dinner day can link to a recipe.
+- REQUIRES the new Code.gs pasted + redeployed as a NEW VERSION (same
+  /exec URL, same TOKEN). Old deployment answers "Unknown action" and the
+  app turns that into redeploy instructions; shopping/dinner keep working.
+- Model: stable UUID, owner (first to sync a card claims it), updatedAt
+  (epoch ms, last-write-wins), deleted tombstone (kept in store, hidden,
+  synced), dirty flag = offline push queue persisted in recipes.json.
+  Pre-sync cards migrate on load (UUID/updatedAt backfilled, dirty).
+- Settings "Your name" (Matthew/Kelly/Fridge presets or free text);
+  first sync with no name prompts. Name is identity for delete rights.
+- Sync engine (SyncMerge.java pure + MainActivity): launch, manual
+  (library ↻ Sync / Settings SYNC NOW), debounced 2.5s after changes
+  (import/manual/edit/favorite/cooked/notes/delete/restore). Pull
+  recipesList -> merge LWW (equal-ts dirty local bumps past tie; clean
+  adopts server) -> push dirty via POST recipeUpsert/recipeDelete
+  (form body, 302 followed by GET; JSON too big for GET URL). Status line
+  in library + Settings. Failure keeps dirty queue, retries 1-5 min
+  backoff while open, next launch/manual otherwise. Ownerless duplicate
+  of a synced card (same sourceUrl+title, both phones pre-sync) folds
+  into the remote id merging favorite/notes/cooked.
+- Delete UI owner-only: non-owner gets disabled Delete + "Only <owner>
+  can delete this recipe — <owner> added it..." (dynamic). Server
+  enforces too (payload owner vs stored owner; upsert preserves stored
+  owner, anyone may edit; delete/resurrect owner-only).
+- PLAN DINNER sends dinnerSet day+menu+recipeId (syncs the card first so
+  the fridge tap can find it); already-planned check compares recipeId.
+  Fridge viewer marks linked days "📖 tap for recipe".
+- Deep link: intent extra "recipe_id" (aliases recipeId,
+  com.muse.recipebox.RECIPE_ID) or recipebox://recipe/<uuid>; opens the
+  card, syncing first if missing on this device.
+- Backup/restore merge by id still, now LWW: newer same-id copy (incl.
+  tombstone) updates, older skipped; added/updated marked dirty for next
+  sync; your_name in envelope settings, restored only if device has none.
+  Fridge URL/token still never in backups.
+- Code.gs: Recipes tab auto-create id/owner/updatedAt/deleted/json;
+  json >45k stripped (prose, line caps, list tails, _truncated flag) to
+  fit the 50k Sheets cell cap; Dinner gains column C recipeId
+  (absent param preserves link, "" unlinks; get returns recipeId);
+  dinnerSet alias; shopping/shifts backward compatible.
+- Tests: desktop 193/193 (TestParser 42, TestVideo 25, TestFridge 53,
+  TestBackup 36, TestSync 37 new: merge/tombstone/owner/dinner/
+  first-claim/conflict/backup-LWW) + fridge-hub tests/TestCodeGs.js
+  28/28 Node mock-Sheets (owner/stale/tombstone/45k/dinner compat) +
+  node --check on Code.gs. No emulator — on-device tap test is
+  Matthew/Kelly's (name prompt, sync status, non-owner delete, dinner
+  link tap from fridge).
+- Backup: Recipe-Box-v1.4.5-code12-backup.apk.

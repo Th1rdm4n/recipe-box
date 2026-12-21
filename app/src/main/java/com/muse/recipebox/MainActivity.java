@@ -78,13 +78,32 @@ public class MainActivity extends Activity {
     String filter = "All", query = "", sort = "Recent";
     String openId = null;
     double scaleFactor = 1.0;
+    // Shared sync (v1.5.0)
+    public static final String EXTRA_RECIPE_ID = "recipe_id";
+    String syncStatus = "";
+    TextView syncStatusView;
+    boolean syncing = false;
+    boolean syncAgain = false;
+    boolean namePromptShown = false;
+    int syncFailures = 0;
+    String pendingOpenId = null;
+    final Runnable debouncedSync = new Runnable() {
+        public void run() { maybeSync("change", false); }
+    };
+    final Runnable retrySync = new Runnable() {
+        public void run() { maybeSync("retry", false); }
+    };
     Set<Integer> checkedIng = new HashSet<Integer>();
 
     @Override protected void onCreate(Bundle b) {
         super.onCreate(b);
         store = new Store(this);
+        store.currentOwner = yourName();
         handleIntent(getIntent());
         if (openId == null) showLibrary();
+        // Launch sync (deep-link handling syncs itself when the card is
+        // missing; a second request just coalesces into syncAgain).
+        maybeSync("launch", false);
     }
 
     @Override protected void onNewIntent(Intent i) {
@@ -93,8 +112,27 @@ public class MainActivity extends Activity {
         handleIntent(i);
     }
 
+    String yourName() {
+        return fridgePrefs().getString("your_name", "").trim();
+    }
+
     void handleIntent(Intent i) {
         if (i == null) return;
+        // Deep link from Fridge Hub dinner: extra "recipe_id" (aliases
+        // "recipeId" / fully-qualified) or recipebox://recipe/<uuid>.
+        String deepId = i.getStringExtra(EXTRA_RECIPE_ID);
+        if (deepId == null) deepId = i.getStringExtra("recipeId");
+        if (deepId == null)
+            deepId = i.getStringExtra("com.muse.recipebox.RECIPE_ID");
+        if ((deepId == null || deepId.trim().isEmpty())
+                && Intent.ACTION_VIEW.equals(i.getAction()) && i.getData() != null
+                && "recipebox".equals(i.getData().getScheme())) {
+            deepId = i.getData().getLastPathSegment();
+        }
+        if (deepId != null && !deepId.trim().isEmpty()) {
+            openRecipeById(deepId.trim());
+            return;
+        }
         String action = i.getAction();
         String text = null;
         String subject = i.getStringExtra(Intent.EXTRA_SUBJECT);
@@ -114,6 +152,7 @@ public class MainActivity extends Activity {
             openId = r.id;
             showDetail(r.id);
             toast("Saved to Recipe Box");
+            scheduleSync();
         }
     }
 
@@ -162,6 +201,7 @@ public class MainActivity extends Activity {
             Recipe before = null;
             for (Recipe e : store.recipes) if (e.sourceUrl.equals(url)) before = e;
             existed = before != null;
+            store.currentOwner = yourName();
             final Recipe saved = store.addOrUpdate(r);
             Fetcher.log("import " + url + " title=" + saved.title + " ing=" + saved.ingredients.size()
                     + " steps=" + saved.instructions.size() + " existed=" + existed);
@@ -172,6 +212,7 @@ public class MainActivity extends Activity {
                         (saved.ingredients.isEmpty() ? "Link saved (couldn't parse)" : "Recipe saved"));
                 if (openAfter) { openId = saved.id; scaleFactor = 1.0; checkedIng.clear(); showDetail(saved.id); }
                 else showLibrary();
+                scheduleSync();
             }});
         }}).start();
     }
@@ -222,6 +263,17 @@ public class MainActivity extends Activity {
         addRow.addView(addUrl, weight()); addRow.addView(addManual, weight());
         pad.addView(addRow);
 
+        LinearLayout syncRow = row();
+        syncStatusView = text(syncStatusText(), 13, MUTED);
+        syncStatusView.setTag("syncStatus");
+        syncRow.addView(syncStatusView, weight());
+        Button syncBtn = chip("↻ Sync", false);
+        syncBtn.setContentDescription("Sync the shared cookbook now");
+        syncBtn.setOnClickListener(new View.OnClickListener() {
+            public void onClick(View v) { maybeSync("manual", true); }});
+        syncRow.addView(syncBtn);
+        pad.addView(syncRow);
+
         ScrollView sv = new ScrollView(this);
         LinearLayout list = col();
         list.setTag("list");
@@ -240,6 +292,7 @@ public class MainActivity extends Activity {
         List<Recipe> items = new ArrayList<Recipe>();
         String q = query.toLowerCase(Locale.US).trim();
         for (Recipe r : store.recipes) {
+            if (r.deleted) continue; // tombstone: synced delete, hidden
             if (filter.equals("Favorites") && !r.favorite) continue;
             if (!q.isEmpty()) {
                 String hay = (r.title + " " + r.platform + " " + r.author + " " + r.keywords + " " + r.category + " " + r.cuisine + " "
@@ -258,7 +311,7 @@ public class MainActivity extends Activity {
             Collections.sort(items, new Comparator<Recipe>() { public int compare(Recipe a, Recipe b) {
                 return b.cookedCount - a.cookedCount; }});
         if (items.isEmpty()) {
-            TextView t = text(store.recipes.isEmpty()
+            TextView t = text(store.visibleCount() == 0
                     ? "No recipes yet.\n\nShare a recipe link from Chrome, TikTok, YouTube or Instagram\n→ Save to Recipe Box, or tap + Paste link."
                     : "Nothing matches.", 16, MUTED);
             t.setPadding(dp(8), dp(24), dp(8), dp(24));
@@ -316,7 +369,9 @@ public class MainActivity extends Activity {
         }
         String sub = (r.platform.isEmpty() ? r.sourceName : "▶ " + r.platform
                 + (r.author.isEmpty() ? "" : " · " + r.author))
-                + (r.cookedCount > 0 ? " · cooked " + r.cookedCount + "×" : "");
+                + (r.cookedCount > 0 ? " · cooked " + r.cookedCount + "×" : "")
+                + (r.owner == null || r.owner.trim().isEmpty() ? ""
+                        : " · added by " + r.owner.trim());
         if (!sub.trim().isEmpty()) txt.addView(text(sub, 13, MUTED));
         card.addView(txt, weight());
         card.setOnClickListener(new View.OnClickListener() { public void onClick(View v) {
@@ -367,6 +422,10 @@ public class MainActivity extends Activity {
         pad.addView(rule(GOLD, 1));
         String by = (r.author.isEmpty() ? "" : "by " + r.author + " · ") + r.sourceName;
         if (!by.trim().isEmpty()) pad.addView(text(by, 14, MUTED));
+        if (r.owner != null && !r.owner.trim().isEmpty())
+            pad.addView(text("Added by " + r.owner.trim()
+                    + " · favorites, notes and cooked counts are shared",
+                    13, MUTED));
         if (!r.summary.isEmpty()) pad.addView(text(r.summary, 16, INK));
         String meta = r.metaLine();
         if (!meta.isEmpty()) pad.addView(text(meta, 15, ORANGE, true));
@@ -397,11 +456,14 @@ public class MainActivity extends Activity {
         LinearLayout actions = row();
         Button fav = chip(r.favorite ? "★ Favorite" : "☆ Favorite", r.favorite);
         fav.setOnClickListener(new View.OnClickListener() { public void onClick(View v) {
-            r.favorite = !r.favorite; store.save(); showDetail(r.id); }});
+            r.favorite = !r.favorite; store.touchAndSave(r); showDetail(r.id);
+            scheduleSync(); }});
         Button cooked = chip("✓ Mark cooked" + (r.cookedCount > 0 ? " (" + r.cookedCount + ")" : ""), false);
         cooked.setOnClickListener(new View.OnClickListener() { public void onClick(View v) {
-            r.cookedCount++; r.lastCooked = System.currentTimeMillis(); store.save();
-            toast("Cooked " + r.cookedCount + "× — nice"); showDetail(r.id); }});
+            r.cookedCount++; r.lastCooked = System.currentTimeMillis();
+            store.touchAndSave(r);
+            toast("Cooked " + r.cookedCount + "× — nice"); showDetail(r.id);
+            scheduleSync(); }});
         actions.addView(fav); actions.addView(cooked);
         pad.addView(actions);
 
@@ -475,7 +537,8 @@ public class MainActivity extends Activity {
         pad.addView(notes);
         Button saveNotes = outlineBtn("Save notes");
         saveNotes.setOnClickListener(new View.OnClickListener() { public void onClick(View v) {
-            r.notes = notes.getText().toString(); store.save(); toast("Notes saved"); }});
+            r.notes = notes.getText().toString(); store.touchAndSave(r);
+            toast("Notes saved"); scheduleSync(); }});
         pad.addView(saveNotes);
 
         LinearLayout row2 = row();
@@ -499,16 +562,30 @@ public class MainActivity extends Activity {
         Button edit = chip("Edit", false);
         edit.setOnClickListener(new View.OnClickListener() { public void onClick(View v) { manualDialog(r); }});
         Button del = chip("Delete", false);
+        // Delete is owner-only (enforced again server-side). Non-owners
+        // get a disabled button plus the reason, naming the owner.
+        final boolean canDelete = SyncMerge.canDelete(r, yourName());
+        del.setEnabled(canDelete);
+        if (!canDelete) del.setAlpha(0.45f);
         del.setOnClickListener(new View.OnClickListener() { public void onClick(View v) {
+            if (!SyncMerge.canDelete(r, yourName())) {
+                toast(SyncMerge.deleteBlockedMessage(r, yourName()));
+                return;
+            }
             new AlertDialog.Builder(MainActivity.this, R.style.DialogTheme).setTitle("Delete recipe?")
-                .setMessage(r.title)
+                .setMessage(r.title + "\n\nIt will be deleted from the shared "
+                        + "cookbook for everyone.")
                 .setPositiveButton("Delete", new android.content.DialogInterface.OnClickListener() {
                     public void onClick(android.content.DialogInterface d, int w) {
-                        store.delete(r.id); showLibrary(); toast("Deleted"); }})
+                        store.delete(r.id); showLibrary(); toast("Deleted");
+                        scheduleSync(); }})
                 .setNegativeButton("Cancel", null).show();
         }});
         row3.addView(edit); row3.addView(del);
         pad.addView(row3);
+        if (!canDelete)
+            pad.addView(text(SyncMerge.deleteBlockedMessage(r, yourName()),
+                    13, MUTED));
         if (r.lastCooked > 0)
             pad.addView(text("Last cooked " + new SimpleDateFormat("MMM d, yyyy", Locale.US).format(new Date(r.lastCooked)), 13, MUTED));
         pad.addView(rule(TAN, 1));
@@ -634,6 +711,7 @@ public class MainActivity extends Activity {
                                 + " still to buy), dinner planned for " + data.dinnerDaysSet()
                                 + " of 7 days. Settings saved.");
                         status.setTextColor(0xFF4E6B2F);
+                        maybeSync("connected", true);
                     }});
                 } catch (final Exception e) {
                     ui.post(new Runnable() { public void run() {
@@ -665,6 +743,7 @@ public class MainActivity extends Activity {
                 status.setText("Saved. Tap TEST CONNECTION to verify it reaches the Sheet.");
                 status.setTextColor(0xFF4E6B2F);
                 toast("Fridge settings saved");
+                maybeSync("connected", true);
             } catch (Exception e) {
                 status.setText(e.getMessage()); status.setTextColor(ORANGE);
             }
@@ -879,15 +958,21 @@ public class MainActivity extends Activity {
                     prog.dismiss();
                     if (isFinishing()) return;
                     String existing = data.dinner[dayIdx];
-                    if (existing.equalsIgnoreCase(title)) {
+                    String existingId = data.dinnerRecipeIds[dayIdx];
+                    if (existing.equalsIgnoreCase(title) && r.id.equals(existingId)) {
                         resultDialog("Dinner plan", "\"" + title + "\" is already planned for "
-                                + FridgeSheet.DAY_NAMES[dayIdx] + ". Nothing changed.");
+                                + FridgeSheet.DAY_NAMES[dayIdx]
+                                + " and linked to this recipe. Nothing changed.");
+                    } else if (existing.equalsIgnoreCase(title)) {
+                        doSetDinner(r, dayIdx); // same menu, add the link
                     } else if (!existing.isEmpty()) {
                         new AlertDialog.Builder(MainActivity.this, R.style.DialogTheme)
                                 .setTitle(FridgeSheet.DAY_NAMES[dayIdx] + " already planned")
                                 .setMessage("\"" + existing + "\" is on the fridge for "
-                                        + FridgeSheet.DAY_NAMES[dayIdx] + ".\n\nReplace it with \""
-                                        + title + "\"?")
+                                        + FridgeSheet.DAY_NAMES[dayIdx]
+                                        + (existingId.isEmpty() ? ""
+                                                : " (linked to a recipe)")
+                                        + ".\n\nReplace it with \"" + title + "\"?")
                                 .setPositiveButton("Replace", new DialogInterface.OnClickListener() {
                                     public void onClick(DialogInterface d, int w) {
                                         doSetDinner(r, dayIdx);
@@ -914,12 +999,29 @@ public class MainActivity extends Activity {
                 FridgeSheet.DAY_NAMES[dayIdx] + ": " + title);
         new Thread(new Runnable() { public void run() {
             try {
-                FridgeSheet.setDinner(url, token, dayIdx, title);
-                Fetcher.log("fridge dinner set day=" + FridgeSheet.DAYS[dayIdx]);
+                // Push the card first so the fridge's dinner tap can find
+                // it by id; if sync fails the link still lands and the
+                // card follows on the next successful sync.
+                String syncNote = "";
+                if (r.dirty || r.owner == null || r.owner.trim().isEmpty()) {
+                    try { performSync(); }
+                    catch (Exception e) {
+                        syncNote = "\n\n(Recipe sync didn't finish — "
+                                + e.getMessage() + " The dinner link is set; "
+                                + "the card itself will sync when the "
+                                + "connection is back.)";
+                    }
+                }
+                FridgeSheet.setDinner(url, token, dayIdx, title, r.id);
+                Fetcher.log("fridge dinner set day=" + FridgeSheet.DAYS[dayIdx]
+                        + " recipeId=" + r.id);
+                final String note = syncNote;
                 ui.post(new Runnable() { public void run() {
                     prog.dismiss();
+                    refreshSyncStatusView();
                     resultDialog("Dinner plan", "✓ " + FridgeSheet.DAY_NAMES[dayIdx]
-                            + " dinner set to \"" + title + "\" — it'll show on the fridge.");
+                            + " dinner set to \"" + title + "\" — it'll show on "
+                            + "the fridge, linked to this recipe." + note);
                 }});
             } catch (final Exception e) {
                 ui.post(new Runnable() { public void run() {
@@ -972,8 +1074,10 @@ public class MainActivity extends Activity {
                     if (!plat.isEmpty()) r.platform = plat;
                     r.sourceName = r.platform.isEmpty() ? RecipeParser.hostOf(r.sourceUrl) : r.platform;
                     r.summary = RecipeParser.summarize(r);
+                    store.currentOwner = yourName();
                     store.addOrUpdate(r);
                     openId = r.id; showDetail(r.id);
+                    scheduleSync();
                 }})
             .setNegativeButton("Cancel", null).show();
     }
@@ -1147,6 +1251,53 @@ public class MainActivity extends Activity {
                     ? "Connected — the same shared Sheet as the fridge tablet."
                     : "Not connected. Optional; Recipe Box works fully without it.", 14, MUTED));
             form.addView(rule(TAN, 1));
+            form.addView(text("SHARED COOKBOOK SYNC", 15, RED, true));
+            form.addView(text("With the Fridge Sheet connected, every recipe "
+                    + "syncs to the shared Sheet so Matthew, Kelly and the "
+                    + "fridge Duet see the same cookbook — favorites, notes "
+                    + "and cooked counts included. Anyone can edit a card; "
+                    + "only the person who added it can delete it.", 14, MUTED));
+            form.addView(text("Your name", 14, MUTED, true));
+            final EditText nameIn = new EditText(this);
+            nameIn.setHint("Matthew, Kelly, or Fridge");
+            nameIn.setSingleLine(true);
+            nameIn.setText(yourName());
+            form.addView(nameIn);
+            LinearLayout nameChips = row();
+            for (final String preset : new String[]{"Matthew", "Kelly", "Fridge"}) {
+                Button pc = chip(preset, preset.equals(yourName()));
+                pc.setOnClickListener(new View.OnClickListener() {
+                    public void onClick(View v) { nameIn.setText(preset); }});
+                nameChips.addView(pc);
+            }
+            form.addView(nameChips);
+            final TextView syncLine = text(syncStatusText(), 14, MUTED);
+            settingsSyncView = syncLine;
+            Button saveName = outlineBtn("SAVE NAME");
+            saveName.setOnClickListener(new View.OnClickListener() {
+                public void onClick(View v) {
+                    String n = nameIn.getText().toString().trim();
+                    fridgePrefs().edit().putString("your_name", n).apply();
+                    store.currentOwner = n;
+                    toast(n.isEmpty() ? "Name cleared"
+                            : "Saved — this device is " + n);
+                    syncLine.setText(syncStatusText());
+                    if (!n.isEmpty()) maybeSync("name", true);
+                }});
+            form.addView(saveName);
+            Button syncNow = bigBtn("↻  SYNC NOW", ORANGE);
+            syncNow.setOnClickListener(new View.OnClickListener() {
+                public void onClick(View v) {
+                    String n = nameIn.getText().toString().trim();
+                    if (!n.equals(yourName())) {
+                        fridgePrefs().edit().putString("your_name", n).apply();
+                        store.currentOwner = n;
+                    }
+                    maybeSync("manual", true);
+                }});
+            form.addView(syncNow);
+            form.addView(syncLine);
+            form.addView(rule(TAN, 1));
             form.addView(text("BACKUP", 15, RED, true));
             form.addView(text("Save every recipe card — notes, favorites, cooked counts "
                     + "and tags included — to a backup file you keep. Pick your Google "
@@ -1204,7 +1355,7 @@ public class MainActivity extends Activity {
         long t = fridgePrefs().getLong("last_backup_at", 0);
         if (t <= 0) return "Last backup: never from this phone.";
         return "Last backup: " + new SimpleDateFormat("MMM d, yyyy h:mm a", Locale.US)
-                .format(new Date(t)) + " (" + store.recipes.size() + " recipe(s) in the cookbook now).";
+                .format(new Date(t)) + " (" + store.visibleCount() + " recipe(s) in the cookbook now).";
     }
 
     void startBackup() {
@@ -1257,7 +1408,8 @@ public class MainActivity extends Activity {
         new Thread(new Runnable() { public void run() {
             try {
                 JSONObject settings = new JSONObject();
-                settings.put("sort", sort); // only non-secret setting; fridge keys excluded in Backup
+                settings.put("sort", sort); // non-secret only; fridge keys excluded in Backup
+                if (!yourName().isEmpty()) settings.put("your_name", yourName());
                 String json = Backup.buildJson(snapshot, settings, now, appVer);
                 OutputStream out = getContentResolver().openOutputStream(uri, "wt");
                 if (out == null) throw new Exception("The picker didn't give a writable file.");
@@ -1265,11 +1417,12 @@ public class MainActivity extends Activity {
                 out.flush();
                 out.close();
                 fridgePrefs().edit().putLong("last_backup_at", now).apply();
-                Fetcher.log("backup ok recipes=" + snapshot.size() + " bytes=" + json.length());
+                Fetcher.log("backup ok recipes=" + visibleIn(snapshot)
+                        + " bytes=" + json.length());
                 ui.post(new Runnable() { public void run() {
                     if (isFinishing()) return;
                     if (lastBackupView != null) lastBackupView.setText(lastBackupText());
-                    toast("✓ Backed up " + snapshot.size() + " recipe(s). "
+                    toast("✓ Backed up " + visibleIn(snapshot) + " recipe(s). "
                             + "Fridge connection not included — reconnect after a restore on a new phone.");
                 }});
             } catch (final Exception e) {
@@ -1321,8 +1474,8 @@ public class MainActivity extends Activity {
                             .format(new Date(parsed.exportedAt)) : "";
             new AlertDialog.Builder(this, R.style.DialogTheme)
                     .setTitle("Restore backup?")
-                    .setMessage("This backup" + when + " holds " + parsed.recipes.size()
-                            + " recipe(s). This phone has " + store.recipes.size() + " now.\n\n"
+                    .setMessage("This backup" + when + " holds " + visibleIn(parsed.recipes)
+                            + " recipe(s). This phone has " + store.visibleCount() + " now.\n\n"
                             + "MERGE — add backup cards you don't already have; cards on "
                             + "this phone (notes, favorites, cooked counts) stay as they are.\n\n"
                             + "REPLACE ALL — swap the whole cookbook for the backup's "
@@ -1344,7 +1497,7 @@ public class MainActivity extends Activity {
         try {
             new AlertDialog.Builder(this, R.style.DialogTheme)
                     .setTitle("Replace the whole cookbook?")
-                    .setMessage("All " + store.recipes.size() + " recipe(s) on this phone "
+                    .setMessage("All " + store.visibleCount() + " recipe(s) on this phone "
                             + "will be replaced by the backup's " + parsed.recipes.size()
                             + ". This can't be undone — MERGE is the safe option if "
                             + "you're not sure.")
@@ -1361,6 +1514,9 @@ public class MainActivity extends Activity {
         try {
             String msg;
             if (replace) {
+                // Mark restored cards dirty: next sync pull-merges first
+                // (server-newer wins), then pushes what is still newer.
+                for (Recipe r : parsed.recipes) r.dirty = true;
                 store.replaceAll(parsed.recipes);
                 Fetcher.log("restore replace recipes=" + parsed.recipes.size());
                 msg = "✓ Cookbook replaced with " + parsed.recipes.size() + " recipe(s) from the backup.";
@@ -1368,18 +1524,30 @@ public class MainActivity extends Activity {
                 Backup.MergeResult res = Backup.merge(
                         new ArrayList<Recipe>(store.recipes), parsed.recipes);
                 store.replaceAll(res.merged);
-                Fetcher.log("restore merge added=" + res.added + " skipped=" + res.skipped
+                Fetcher.log("restore merge added=" + res.added + " updated="
+                        + res.updated + " skipped=" + res.skipped
                         + " total=" + res.merged.size());
-                msg = "✓ Merged: added " + res.added + " recipe(s), skipped " + res.skipped
+                msg = "✓ Merged: added " + res.added + " recipe(s)"
+                        + (res.updated > 0 ? ", updated " + res.updated
+                                + " to the backup's newer copy" : "")
+                        + ", skipped " + res.skipped
                         + " already in your cookbook.";
             }
             // Non-secret settings only (Backup already stripped any fridge keys).
             String s = parsed.settings.optString("sort", "");
             if (s.equals("Recent") || s.equals("A-Z") || s.equals("Most cooked")) sort = s;
+            // Restore "Your name" only onto a device that has none, so
+            // Kelly restoring Matthew's backup doesn't become Matthew.
+            String restoredName = parsed.settings.optString("your_name", "").trim();
+            if (yourName().isEmpty() && !restoredName.isEmpty()) {
+                fridgePrefs().edit().putString("your_name", restoredName).apply();
+                store.currentOwner = restoredName;
+            }
             filter = "All"; query = "";
             showLibrary(); // refresh behind any open Settings dialog
             toast(msg + (fridgeConfigured() ? ""
                     : " Fridge not connected — reconnect it in Settings when ready."));
+            scheduleSync();
         } catch (Exception e) {
             Fetcher.log("restore apply error: " + e);
             resultDialog("Restore failed", "Couldn't apply that backup:\n\n" + e.getMessage());
@@ -1445,10 +1613,15 @@ public class MainActivity extends Activity {
         body.addView(section("DINNER THIS WEEK"));
         for (int i = 0; i < 7; i++) {
             String menu = data.dinner[i].trim();
+            final String linkedId = data.dinnerRecipeIds[i];
             TextView t = text(FridgeSheet.DAY_NAMES[i] + " — "
-                    + (menu.isEmpty() ? "(nothing planned)" : menu),
+                    + (menu.isEmpty() ? "(nothing planned)" : menu)
+                    + (linkedId.isEmpty() ? "" : "  📖 tap for recipe"),
                     16, menu.isEmpty() ? MUTED : INK, !menu.isEmpty());
             t.setPadding(dp(4), dp(5), dp(4), dp(5));
+            if (!linkedId.isEmpty())
+                t.setOnClickListener(new View.OnClickListener() {
+                    public void onClick(View v) { openRecipeById(linkedId); }});
             body.addView(t);
         }
         body.addView(section("SHOPPING LIST"));
@@ -1565,6 +1738,308 @@ public class MainActivity extends Activity {
                 }});
             }
         }}).start();
+    }
+
+    // ---------- Shared cookbook sync (v1.5.0) ----------
+    // Pull-merge-push against the Recipes tab of the same shared Sheet:
+    // recipesList -> SyncMerge (last-write-wins, tombstones, first-claim)
+    // -> recipeUpsert/recipeDelete for whatever is still dirty. Runs on
+    // launch, manually (library ↻ Sync / Settings SYNC NOW), and debounced
+    // ~2.5s after any change. Dirty flags persist in recipes.json, so the
+    // offline queue survives the app closing; failures retry with backoff
+    // while the app is open and again on next launch/manual sync.
+    private final Object syncLock = new Object(); // serializes performSync
+    private final Object syncFlagLock = new Object(); // syncing/syncAgain only
+    TextView settingsSyncView;
+
+    static int visibleIn(List<Recipe> list) {
+        int n = 0;
+        if (list != null) for (Recipe r : list) if (!r.deleted) n++;
+        return n;
+    }
+
+    String syncStatusText() {
+        if (syncStatus != null && !syncStatus.isEmpty()) return syncStatus;
+        if (!fridgeConfigured())
+            return "Shared sync off — connect the Fridge Sheet in ⚙ Settings "
+                    + "to share this cookbook.";
+        if (yourName().isEmpty())
+            return "Set your name in ⚙ Settings to start shared sync.";
+        long t = fridgePrefs().getLong("last_sync_at", 0);
+        int dirty = store == null ? 0 : store.dirtyCount();
+        if (t <= 0) return "Not synced yet as " + yourName() + ".";
+        return "Synced " + new SimpleDateFormat("MMM d, h:mm a", Locale.US)
+                .format(new Date(t)) + " as " + yourName()
+                + (dirty > 0 ? " · " + dirty + " change(s) waiting" : "");
+    }
+
+    void setSyncStatus(final String s) {
+        syncStatus = s;
+        Fetcher.log("sync status: " + s);
+        ui.post(new Runnable() { public void run() { refreshSyncStatusView(); }});
+    }
+
+    void refreshSyncStatusView() {
+        try {
+            View v = getWindow().getDecorView().findViewWithTag("syncStatus");
+            if (v instanceof TextView) ((TextView) v).setText(syncStatusText());
+            if (syncStatusView != null) syncStatusView.setText(syncStatusText());
+            if (settingsSyncView != null)
+                settingsSyncView.setText(syncStatusText());
+        } catch (Exception ignored) {}
+    }
+
+    /** Debounced sync after a change (fav/notes/cooked/edit/delete/...). */
+    void scheduleSync() {
+        if (!fridgeConfigured()) return;
+        ui.removeCallbacks(debouncedSync);
+        ui.postDelayed(debouncedSync, 2500);
+    }
+
+    void maybeSync(final String reason, final boolean manual) {
+        try {
+            if (!fridgeConfigured()) {
+                setSyncStatus("Shared sync off — connect the Fridge Sheet "
+                        + "in ⚙ Settings to share this cookbook.");
+                if (manual) notConfiguredDialog("Shared cookbook sync");
+                return;
+            }
+            if (yourName().isEmpty()) {
+                setSyncStatus("Set your name to start shared sync — the "
+                        + "first person to sync a recipe owns it.");
+                if (manual || !namePromptShown) {
+                    namePromptShown = true;
+                    promptNameDialog();
+                }
+                return;
+            }
+            synchronized (syncFlagLock) {
+                if (syncing) { syncAgain = true; return; }
+                syncing = true;
+            }
+            setSyncStatus("Syncing shared cookbook…");
+            new Thread(new Runnable() { public void run() {
+                String error = null;
+                try {
+                    performSync();
+                    syncFailures = 0;
+                    ui.removeCallbacks(retrySync);
+                } catch (Exception e) {
+                    error = e.getMessage() == null
+                            ? "Sync failed." : e.getMessage();
+                    syncFailures++;
+                    int queued = store.dirtyCount();
+                    setSyncStatus("Sync didn't finish — " + error
+                            + (queued > 0 ? " " + queued
+                                    + " change(s) queued; will retry." : ""));
+                    // Offline queue retry with backoff while app is open.
+                    ui.removeCallbacks(retrySync);
+                    ui.postDelayed(retrySync,
+                            Math.min(syncFailures, 5) * 60000L);
+                } finally {
+                    boolean again;
+                    synchronized (syncFlagLock) {
+                        syncing = false;
+                        again = syncAgain;
+                        syncAgain = false;
+                    }
+                    final String err = error;
+                    ui.post(new Runnable() { public void run() {
+                        refreshSyncStatusView();
+                        if (openId != null && store.visibleById(openId) == null) {
+                            toast("That recipe was deleted from the shared cookbook");
+                            showLibrary();
+                        } else if (openId == null) {
+                            refreshList();
+                        }
+                        if (pendingOpenId != null) {
+                            String id = pendingOpenId;
+                            pendingOpenId = null;
+                            Recipe found = store.visibleById(id);
+                            if (found != null) {
+                                openId = found.id;
+                                scaleFactor = 1.0;
+                                checkedIng.clear();
+                                showDetail(found.id);
+                            } else if (err == null) {
+                                resultDialog("Recipe not found",
+                                        "That linked recipe isn't in the "
+                                                + "shared cookbook — it may "
+                                                + "have been deleted by the "
+                                                + "person who added it.");
+                            }
+                        }
+                    }});
+                    if (again) maybeSync("again", false);
+                }
+            }}).start();
+        } catch (Exception e) {
+            Fetcher.log("sync start error: " + e);
+            toast("Couldn't start sync: " + e.getMessage());
+        }
+    }
+
+    /**
+     * Blocking pull-merge-push. Call off the UI thread. Also called
+     * directly by PLAN DINNER so a just-added card is on the Sheet before
+     * the dinner link points at it. Throws plain-language errors.
+     */
+    String performSync() throws Exception {
+        synchronized (syncLock) {
+            String url = fridgeUrl(), token = fridgeToken();
+            String me = yourName();
+            if (!FridgeSheet.isConfigured(url, token))
+                throw new Exception("Fridge Sheet isn't connected.");
+            if (me.isEmpty())
+                throw new Exception("Set your name in Settings first.");
+            store.currentOwner = me;
+            List<Recipe> remote;
+            try {
+                remote = FridgeSheet.recipesList(url, token);
+            } catch (Exception e) {
+                throw syncError(e);
+            }
+            SyncMerge.Result merged = SyncMerge.merge(
+                    new ArrayList<Recipe>(store.recipes), remote, me,
+                    System.currentTimeMillis());
+            store.replaceAll(merged.merged);
+            Fetcher.log("sync pull remote=" + remote.size()
+                    + " pulled=" + merged.pulled + " claimed=" + merged.claimed
+                    + " adopted=" + merged.adopted
+                    + " conflicts=" + merged.conflicts
+                    + " toPush=" + merged.toPush.size());
+
+            int pushed = 0, rejected = 0, truncated = 0;
+            String rejectNote = "";
+            for (Recipe r : merged.toPush) {
+                Recipe current = store.byId(r.id);
+                if (current == null || !current.dirty
+                        || current.updatedAt != r.updatedAt) {
+                    continue; // edited again mid-sync; next round pushes it
+                }
+                FridgeSheet.PushResult pr;
+                try {
+                    pr = r.deleted
+                            ? FridgeSheet.recipeDelete(url, token, r, me)
+                            : FridgeSheet.recipeUpsert(url, token, r);
+                } catch (Exception e) {
+                    store.save();
+                    throw syncError(e);
+                }
+                Recipe keep = SyncMerge.applyPushResult(
+                        store.byId(r.id), r, pr.applied, pr.serverRow);
+                List<Recipe> all = new ArrayList<Recipe>(store.recipes);
+                for (int i = 0; i < all.size(); i++)
+                    if (all.get(i).id.equals(r.id)) { all.set(i, keep); break; }
+                store.replaceAll(all);
+                if (pr.applied) {
+                    pushed++;
+                    if (pr.truncated) truncated++;
+                } else {
+                    rejected++;
+                    if (!pr.error.isEmpty()) rejectNote = pr.error;
+                    Fetcher.log("sync push rejected id=" + r.id
+                            + " reason=" + pr.reason);
+                }
+            }
+            fridgePrefs().edit()
+                    .putLong("last_sync_at", System.currentTimeMillis()).apply();
+            String summary = "Synced " + new SimpleDateFormat("h:mm a", Locale.US)
+                    .format(new Date()) + " as " + me + " · "
+                    + store.visibleCount() + " recipe(s)"
+                    + (pushed > 0 ? " · sent " + pushed : "")
+                    + (merged.pulled > 0 ? " · received " + merged.pulled : "")
+                    + (merged.claimed > 0
+                            ? " · claimed " + merged.claimed + " as " + me : "")
+                    + (truncated > 0 ? " · " + truncated
+                            + " card(s) trimmed to fit the Sheet" : "")
+                    + (rejected > 0 ? " · " + rejected + " change(s) not "
+                            + "accepted" + (rejectNote.isEmpty() ? ""
+                                    : ": " + rejectNote) : "");
+            setSyncStatus(summary);
+            Fetcher.log("sync done pushed=" + pushed + " rejected=" + rejected);
+            return summary;
+        }
+    }
+
+    /** Old deployment without the recipe actions answers "Unknown action"
+     *  — turn that into the redeploy instruction instead of a dead end. */
+    Exception syncError(Exception e) {
+        String m = e.getMessage() == null ? "" : e.getMessage();
+        if (m.contains("Unknown action"))
+            return new Exception("The shared Sheet script is the old version "
+                    + "without recipe sync. Paste the new Code.gs in Apps "
+                    + "Script and redeploy as a NEW VERSION (same /exec URL, "
+                    + "same token), then sync again. Shopping/dinner still work.");
+        return e;
+    }
+
+    /** Deep link / fridge dinner tap: open the card, syncing first if this
+     *  device doesn't have it yet. */
+    void openRecipeById(String id) {
+        try {
+            Recipe r = store.visibleById(id);
+            if (r != null) {
+                openId = r.id;
+                scaleFactor = 1.0;
+                checkedIng.clear();
+                showDetail(r.id);
+                return;
+            }
+            pendingOpenId = id;
+            if (openId == null) showLibrary();
+            toast("Syncing to find that recipe…");
+            maybeSync("deeplink", true);
+        } catch (Exception e) {
+            Fetcher.log("deep link error: " + e);
+            toast("Couldn't open that recipe: " + e.getMessage());
+        }
+    }
+
+    /** First-sync name prompt: Matthew / Kelly / Fridge presets or any
+     *  free-text name. Ownership (delete rights) keys off this name. */
+    void promptNameDialog() {
+        try {
+            LinearLayout form = col();
+            form.setPadding(dp(16), dp(8), dp(16), dp(8));
+            form.addView(text("This cookbook is shared through the Fridge "
+                    + "Sheet. Who is using this device? The first person to "
+                    + "sync a recipe owns it — only they can delete it. "
+                    + "Everyone can still edit, favorite and add notes.",
+                    15, INK));
+            final EditText nameIn = new EditText(this);
+            nameIn.setHint("Your name");
+            nameIn.setSingleLine(true);
+            form.addView(nameIn);
+            LinearLayout chips = row();
+            for (final String preset : new String[]{"Matthew", "Kelly", "Fridge"}) {
+                Button pc = chip(preset, false);
+                pc.setOnClickListener(new View.OnClickListener() {
+                    public void onClick(View v) { nameIn.setText(preset); }});
+                chips.addView(pc);
+            }
+            form.addView(chips);
+            new AlertDialog.Builder(this, R.style.DialogTheme)
+                    .setTitle("Your name")
+                    .setView(form)
+                    .setPositiveButton("Save & sync",
+                            new DialogInterface.OnClickListener() {
+                        public void onClick(DialogInterface d, int w) {
+                            String n = nameIn.getText().toString().trim();
+                            if (n.isEmpty()) {
+                                toast("Type a name first — Matthew, Kelly, or Fridge");
+                                namePromptShown = false;
+                                return;
+                            }
+                            fridgePrefs().edit().putString("your_name", n).apply();
+                            store.currentOwner = n;
+                            maybeSync("name", true);
+                        }})
+                    .setNegativeButton("Not now", null).show();
+        } catch (Exception e) {
+            Fetcher.log("name prompt error: " + e);
+            toast("Couldn't open name prompt: " + e.getMessage());
+        }
     }
 
     void exportLog() {

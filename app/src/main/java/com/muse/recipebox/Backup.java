@@ -40,6 +40,7 @@ public class Backup {
         public List<Recipe> merged = new ArrayList<Recipe>();
         public int added = 0;
         public int skipped = 0;
+        public int updated = 0; // same id, backup copy newer (v1.5.0)
     }
 
     /** Suggested file name for the create-document picker. */
@@ -172,16 +173,39 @@ public class Backup {
     }
 
     /**
-     * Merge: existing cards are kept exactly as they are (notes/favorites/
-     * cooked counts on this phone win); backup cards that aren't duplicates
-     * are added. Duplicates within the backup itself also collapse.
+     * Merge by id first (v1.5.0 shared sync): a backup card with the same
+     * UUID as a card here replaces it only when its updatedAt is newer
+     * (last-write-wins, tombstones included — restoring a newer backup
+     * can't resurrect a card deleted after the backup, and a newer
+     * tombstone in the backup deletes here). Same id older/equal: the
+     * card here wins untouched. Different id but same sourceUrl+title:
+     * duplicate, skipped. Anything added/updated is marked dirty so the
+     * next shared sync pushes it; the server's own LWW still guards
+     * against overwriting a newer shared copy.
      */
     public static MergeResult merge(List<Recipe> existing, List<Recipe> incoming) {
         MergeResult res = new MergeResult();
         if (existing != null) res.merged.addAll(existing);
         if (incoming != null) for (Recipe r : incoming) {
-            if (isDuplicate(r, res.merged)) res.skipped++;
-            else { res.merged.add(r); res.added++; }
+            Recipe sameId = null;
+            if (!norm(r.id).isEmpty())
+                for (Recipe e : res.merged)
+                    if (r.id.equals(e.id)) { sameId = e; break; }
+            if (sameId != null) {
+                if (r.updatedAt > sameId.updatedAt) {
+                    r.dirty = true;
+                    res.merged.set(res.merged.indexOf(sameId), r);
+                    res.updated++;
+                } else {
+                    res.skipped++;
+                }
+            } else if (isDuplicate(r, res.merged)) {
+                res.skipped++;
+            } else {
+                r.dirty = true;
+                res.merged.add(r);
+                res.added++;
+            }
         }
         ensureIds(res.merged);
         return res;

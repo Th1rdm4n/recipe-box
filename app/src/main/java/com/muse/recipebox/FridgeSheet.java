@@ -19,9 +19,19 @@ import java.util.zip.GZIPInputStream;
  * through the same Google Apps Script web app the fridge tablet uses
  * (fridge-hub/apps-script/Code.gs). All actions are token-gated GETs
  * answered with JSON after a 302 redirect:
- *   ?token=T&action=get                    -> {ok, shopping:[{row,item,done,by}], dinner:[{day,menu}]}
+ *   ?token=T&action=get                    -> {ok, shopping:[{row,item,done,by}],
+ *                                              dinner:[{day,menu,recipeId}]}
  *   ?token=T&action=add&item=X&by=Y        -> {ok, row, item}
- *   ?token=T&action=dinner&day=Mon&menu=X  -> {ok, day, menu}
+ *   ?token=T&action=dinnerSet&day=Mon&menu=X&recipeId=<uuid or "">
+ *                                          -> {ok, day, menu, recipeId}
+ *   action=recipesList                     -> {ok, recipes:[{id,owner,updatedAt,
+ *                                              deleted,title,json(string)}]}
+ *   action=recipeUpsert (POST form)        -> {ok, applied, recipe:{...row}}
+ *   action=recipeDelete (POST form)        -> {ok, applied, recipe:{...row}}
+ * Recipe upsert/delete are POST form fields (a full card JSON is too big
+ * for a safe GET URL); the 302 is followed with a GET for the result.
+ * Owner rules are enforced server-side: anyone may edit, only the stored
+ * owner may delete/resurrect, upserts preserve the stored owner.
  * Errors come back as {ok:false, error:"..."} and are thrown verbatim.
  *
  * Pure Java + org.json (no Android types) so the URL building, response
@@ -51,8 +61,12 @@ public class FridgeSheet {
     public static class Data {
         public final List<Item> shopping = new ArrayList<Item>();
         public final String[] dinner = new String[7]; // Mon..Sun, "" = blank
+        /** Recipe Box UUID linked to each day, "" = plain menu text. */
+        public final String[] dinnerRecipeIds = new String[7];
 
-        Data() { for (int i = 0; i < 7; i++) dinner[i] = ""; }
+        Data() {
+            for (int i = 0; i < 7; i++) { dinner[i] = ""; dinnerRecipeIds[i] = ""; }
+        }
 
         /** Titles of unchecked shopping items — the dedupe set. */
         public List<String> uncheckedTitles() {
@@ -202,8 +216,10 @@ public class FridgeSheet {
                 if (o == null) continue;
                 String day = o.optString("day").trim();
                 for (int k = 0; k < 7; k++)
-                    if (DAYS[k].equalsIgnoreCase(day))
+                    if (DAYS[k].equalsIgnoreCase(day)) {
                         d.dinner[k] = o.optString("menu").trim();
+                        d.dinnerRecipeIds[k] = o.optString("recipeId").trim();
+                    }
             }
         }
         return d;
@@ -219,8 +235,112 @@ public class FridgeSheet {
         call(base, token, "add", new String[][]{{"item", item}, {"by", by}});
     }
 
+    /** Menu-only write kept for compatibility: sends recipeId="" so the
+     *  day is explicitly unlinked (absent would preserve a stale link). */
     public static void setDinner(String base, String token, int dayIdx, String menu) throws Exception {
-        call(base, token, "dinner", new String[][]{{"day", DAYS[dayIdx]}, {"menu", menu}});
+        setDinner(base, token, dayIdx, menu, "");
+    }
+
+    /** Plan a day, optionally linked to a Recipe Box card by UUID.
+     *  recipeId "" = plain menu text, no link. */
+    public static void setDinner(String base, String token, int dayIdx, String menu,
+                                 String recipeId) throws Exception {
+        call(base, token, "dinnerSet", dinnerParams(dayIdx, menu, recipeId));
+    }
+
+    public static String[][] dinnerParams(int dayIdx, String menu, String recipeId) {
+        return new String[][]{{"day", DAYS[dayIdx]}, {"menu", menu == null ? "" : menu},
+                {"recipeId", recipeId == null ? "" : recipeId.trim()}};
+    }
+
+    // ---------- shared cookbook sync (v1.5.0) ----------
+
+    /** Server's answer to an upsert/delete. applied=false carries the
+     *  stored row (stale / owner_mismatch) so the caller can adopt it. */
+    public static class PushResult {
+        public boolean applied;
+        public boolean claimed;
+        public boolean truncated;
+        public String reason = "";
+        public String error = "";
+        public Recipe serverRow; // null if the server sent no row
+    }
+
+    public static String[][] upsertParams(Recipe r) {
+        return new String[][]{
+                {"id", r.id},
+                {"owner", r.owner == null ? "" : r.owner.trim()},
+                {"updatedAt", String.valueOf(r.updatedAt)},
+                {"deleted", r.deleted ? "TRUE" : "FALSE"},
+                {"json", r.syncJsonText()}};
+    }
+
+    public static String[][] deleteParams(Recipe r, String yourName) {
+        String owner = (r.owner != null && !r.owner.trim().isEmpty())
+                ? r.owner.trim()
+                : (yourName == null ? "" : yourName.trim());
+        return new String[][]{
+                {"id", r.id},
+                {"owner", owner},
+                {"updatedAt", String.valueOf(r.updatedAt)},
+                {"title", r.title == null ? "" : r.title}};
+    }
+
+    /** One Recipes-tab row -> Recipe. Column values win over the JSON's
+     *  copies; dirty is always false for a card that came from the server. */
+    public static Recipe parseRecipeRow(JSONObject o) {
+        Recipe r;
+        String json = o.optString("json", "");
+        try {
+            r = json.trim().isEmpty() ? new Recipe() : Recipe.fromJson(new JSONObject(json));
+        } catch (Exception e) {
+            r = new Recipe();
+        }
+        if (!o.optString("id").trim().isEmpty()) r.id = o.optString("id").trim();
+        if (!o.optString("owner").trim().isEmpty()) r.owner = o.optString("owner").trim();
+        if (o.optLong("updatedAt") > 0) r.updatedAt = o.optLong("updatedAt");
+        if (o.has("deleted")) r.deleted = o.optBoolean("deleted");
+        if (r.title == null || r.title.isEmpty()) r.title = o.optString("title");
+        r.dirty = false;
+        return r;
+    }
+
+    public static List<Recipe> parseRecipesList(JSONObject j) {
+        List<Recipe> out = new ArrayList<Recipe>();
+        JSONArray arr = j.optJSONArray("recipes");
+        if (arr != null) for (int i = 0; i < arr.length(); i++) {
+            JSONObject o = arr.optJSONObject(i);
+            if (o == null) continue;
+            Recipe r = parseRecipeRow(o);
+            if (r.id != null && !r.id.isEmpty()) out.add(r);
+        }
+        return out;
+    }
+
+    public static PushResult parsePushResult(JSONObject j) {
+        PushResult pr = new PushResult();
+        pr.applied = j.optBoolean("applied");
+        pr.claimed = j.optBoolean("claimed");
+        pr.truncated = j.optBoolean("truncated");
+        pr.reason = j.optString("reason", "");
+        pr.error = j.optString("error", "");
+        JSONObject row = j.optJSONObject("recipe");
+        if (row != null) pr.serverRow = parseRecipeRow(row);
+        return pr;
+    }
+
+    public static List<Recipe> recipesList(String base, String token) throws Exception {
+        return parseRecipesList(call(base, token, "recipesList", null));
+    }
+
+    public static PushResult recipeUpsert(String base, String token, Recipe r) throws Exception {
+        return parsePushResult(callPost(base, token, "recipeUpsert", upsertParams(r)));
+    }
+
+    public static PushResult recipeDelete(String base, String token, Recipe r,
+                                          String yourName) throws Exception {
+        return parsePushResult(callPost(base, token, "recipeDelete",
+                deleteParams(r, yourName)));
     }
 
     /** Toggle a shopping item done/undone. Row + item title are both sent;
@@ -296,17 +416,55 @@ public class FridgeSheet {
 
     private static JSONObject call(String base, String token, String action, String[][] params)
             throws Exception {
-        String url = buildUrl(base, token, action, params);
+        return call(base, token, action, params, false);
+    }
+
+    private static JSONObject callPost(String base, String token, String action,
+                                       String[][] params) throws Exception {
+        return call(base, token, action, params, true);
+    }
+
+    /** Form body for POST actions (token + action + params, URL-encoded). */
+    public static String buildFormBody(String token, String action, String[][] params) {
+        StringBuilder b = new StringBuilder();
+        b.append("token=").append(enc(token.trim()));
+        b.append("&action=").append(enc(action));
+        if (params != null)
+            for (String[] kv : params)
+                b.append('&').append(enc(kv[0])).append('=').append(enc(kv[1]));
+        return b.toString();
+    }
+
+    private static JSONObject call(String base, String token, String action,
+                                   String[][] params, boolean post) throws Exception {
+        // POST keeps big recipe JSON out of the URL; GET is the original
+        // shopping/dinner route. Either way Apps Script 302-redirects and
+        // the redirect is followed with a plain GET for the JSON result.
+        String url = post ? base.trim() : buildUrl(base, token, action, params);
+        byte[] bodyBytes = post
+                ? buildFormBody(token, action, params).getBytes("UTF-8") : null;
         HttpURLConnection c = null;
         try {
             String current = url;
+            boolean sendBody = post;
             for (int hop = 0; hop < 6; hop++) {
                 c = (HttpURLConnection) new URL(current).openConnection();
-                c.setRequestProperty("User-Agent", "RecipeBox/1.4.5 (Android)");
+                c.setRequestProperty("User-Agent", "RecipeBox/1.5.0 (Android)");
                 c.setRequestProperty("Accept", "application/json");
                 c.setRequestProperty("Accept-Encoding", "gzip");
                 c.setConnectTimeout(12000);
-                c.setReadTimeout(20000);
+                c.setReadTimeout(30000);
+                if (sendBody) {
+                    c.setRequestMethod("POST");
+                    c.setDoOutput(true);
+                    c.setRequestProperty("Content-Type",
+                            "application/x-www-form-urlencoded; charset=UTF-8");
+                    c.setFixedLengthStreamingMode(bodyBytes.length);
+                    java.io.OutputStream os = c.getOutputStream();
+                    os.write(bodyBytes);
+                    os.close();
+                    sendBody = false; // redirect hops are GETs
+                }
                 // Apps Script answers /exec with a 302 to
                 // googleusercontent.com; follow it by hand so the hop
                 // limit and error handling stay ours.
@@ -330,7 +488,7 @@ public class FridgeSheet {
                     int n;
                     while ((n = in.read(buf)) > 0) {
                         out.write(buf, 0, n);
-                        if (out.size() > 1_000_000) break;
+                        if (out.size() > 12_000_000) break; // recipesList can be big
                     }
                     in.close();
                     body = new String(out.toByteArray(), "UTF-8");

@@ -27,6 +27,15 @@ public class Recipe {
     public String platform = ""; // TikTok/YouTube/Instagram/Facebook or ""
     public String notes = "";
     public boolean favorite = false;
+    // Shared sync (v1.5.0): owner = who first added/synced the card (only
+    // they may delete it; anyone may edit, favorites/notes/cooked shared).
+    // updatedAt = epoch ms of last change, last-write-wins across devices.
+    // deleted = tombstone (kept in the store, hidden in the UI, synced so
+    // the card can't resurrect). dirty = local change not yet pushed.
+    public String owner = "";
+    public long updatedAt = 0;
+    public boolean deleted = false;
+    public boolean dirty = false;
     public long savedDate = 0;
     public int cookedCount = 0;
     public long lastCooked = 0;
@@ -44,6 +53,8 @@ public class Recipe {
             o.put("yieldText", yieldText); o.put("category", category); o.put("cuisine", cuisine);
             o.put("keywords", keywords); o.put("nutrition", nutrition); o.put("rating", rating);
             o.put("parseNote", parseNote); o.put("platform", platform); o.put("notes", notes); o.put("favorite", favorite);
+            o.put("owner", owner); o.put("updatedAt", updatedAt);
+            o.put("deleted", deleted); o.put("dirty", dirty);
             o.put("savedDate", savedDate); o.put("cookedCount", cookedCount); o.put("lastCooked", lastCooked);
             o.put("ingredients", new JSONArray(ingredients));
             o.put("instructions", new JSONArray(instructions));
@@ -64,6 +75,8 @@ public class Recipe {
         r.keywords = o.optString("keywords"); r.nutrition = o.optString("nutrition");
         r.rating = o.optString("rating"); r.parseNote = o.optString("parseNote"); r.platform = o.optString("platform");
         r.notes = o.optString("notes"); r.favorite = o.optBoolean("favorite");
+        r.owner = o.optString("owner"); r.updatedAt = o.optLong("updatedAt");
+        r.deleted = o.optBoolean("deleted"); r.dirty = o.optBoolean("dirty");
         r.savedDate = o.optLong("savedDate"); r.cookedCount = o.optInt("cookedCount");
         r.lastCooked = o.optLong("lastCooked");
         r.ingredients = toList(o.optJSONArray("ingredients"), false);
@@ -85,6 +98,22 @@ public class Recipe {
         }
         return l;
     }
+
+    /** Card JSON for the shared Sheet: everything except the local-only
+     *  dirty flag. Owner/updatedAt/deleted ride inside the JSON as well as
+     *  in their own Sheet columns, so a card is self-describing. */
+    public JSONObject syncJson() {
+        JSONObject o = toJson();
+        o.remove("dirty");
+        return o;
+    }
+
+    public String syncJsonText() { return syncJson().toString(); }
+
+    /** Deep copy via JSON round-trip (lists included). */
+    public Recipe copy() { return fromJson(toJson()); }
+
+    public boolean isVisible() { return !deleted; }
 
     public String formattedText() {
         StringBuilder b = new StringBuilder();

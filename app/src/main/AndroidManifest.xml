@@ -1,8 +1,8 @@
 <?xml version="1.0" encoding="utf-8"?>
 <manifest xmlns:android="http://schemas.android.com/apk/res/android"
     package="com.muse.recipebox"
-    android:versionCode="12"
-    android:versionName="1.4.5">
+    android:versionCode="13"
+    android:versionName="1.5.0">
     <uses-sdk android:minSdkVersion="26" android:targetSdkVersion="34" />
     <!-- Package visibility (Android 11+): let the FRIDGE HUB button find and
          launch the companion Fridge Hub app. Without this, targeting 34,
@@ -27,6 +27,14 @@
             <intent-filter>
                 <action android:name="android.intent.action.MAIN" />
                 <category android:name="android.intent.category.LAUNCHER" />
+            </intent-filter>
+            <!-- Deep link from Fridge Hub dinner tap: recipebox://recipe/<uuid>
+                 (the extra-based route, "recipe_id", needs no filter). -->
+            <intent-filter android:label="Open recipe">
+                <action android:name="android.intent.action.VIEW" />
+                <category android:name="android.intent.category.DEFAULT" />
+                <category android:name="android.intent.category.BROWSABLE" />
+                <data android:scheme="recipebox" android:host="recipe" />
             </intent-filter>
             <intent-filter android:label="Save to Recipe Box">
                 <action android:name="android.intent.action.SEND" />

@@ -44,7 +44,16 @@ with dotted leaders, and printed-page recipe cards with red section rules.
   **ADD TO SHOPPING LIST** (checklist of the ingredients at the current
   ½×/1×/2×/3× scale; items already on the shared list are skipped) and
   **PLAN DINNER** (pick Mon–Sun, confirms before overwriting an existing
-  menu). URL/token live only in the phone's app preferences.
+  menu, and links that day to the recipe so the fridge can tap straight
+  to the card). URL/token live only in the phone's app preferences.
+- **Shared cookbook sync (v1.5.0, optional)** — with the Fridge Sheet
+  connected and **Your name** set in ⚙ Settings, every recipe syncs to a
+  `Recipes` tab in the same shared Sheet, so all phones and the fridge
+  tablet see one cookbook. Favorites, notes and cooked counts are shared;
+  anyone can edit a card, but only the person who added it can delete it
+  (enforced in the app and in the Apps Script). Sync runs on launch,
+  after changes, and from **↻ Sync**; offline changes queue and retry.
+  Requires the current Fridge Hub `Code.gs` redeployed as a new version.
 - **Backup / restore** (⚙ Settings → BACKUP) — **BACK UP TO DRIVE** writes
   every card (notes, favorites, cooked counts, tags) to a versioned JSON
   file via Android's file picker; pick your Google Drive folder and the
@@ -53,9 +62,10 @@ with dotted leaders, and printed-page recipe cards with red section rules.
   REPLACE ALL. No OAuth or account needed — Drive is just a folder you
   pick. The Fridge Sheet URL/token are never in the backup; reconnect that
   in Settings after restoring on a new phone.
-- Local-only storage (`recipes.json` in app files). No account, no cloud
-  sync, no AI API — summaries are extraction-based. Backups happen when
-  you tap the button, not automatically.
+- Local storage (`recipes.json` in app files) with optional shared sync
+  through your own Google Sheet (above). No account, no AI API —
+  summaries are extraction-based. Backups happen when you tap the button,
+  not automatically.
 
 ## Honest limits
 
