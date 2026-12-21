@@ -117,6 +117,42 @@ public class TestFridge {
                 && FridgeSheet.selectedItems(ings, null).isEmpty()
                 && FridgeSheet.countChecked(null) == 0, "");
 
+        // --- v1.4.5 picker: opt-in, nothing checked by default ---
+        boolean[] fresh = FridgeSheet.newSelection(8);
+        check("fresh selection empty", FridgeSheet.countChecked(fresh) == 0
+                && FridgeSheet.selectedItems(ings, fresh).isEmpty(), "");
+        check("fresh cannot add", !FridgeSheet.canAdd(fresh)
+                && FridgeSheet.addButtonText(fresh).equals("ADD TO SHOPPING LIST"), "");
+        // Matthew's exact flow: tap the 2 wanted -> exactly those 2 sent
+        FridgeSheet.toggleSelection(fresh, 0);
+        FridgeSheet.toggleSelection(fresh, 2);
+        check("tap wanted sends wanted", FridgeSheet.selectedItems(ings, fresh)
+                .equals(Arrays.asList("oil", "garlic"))
+                && FridgeSheet.addButtonText(fresh).equals("ADD 2 TO SHOPPING LIST")
+                && FridgeSheet.canAdd(fresh), FridgeSheet.selectedItems(ings, fresh).toString());
+        FridgeSheet.toggleSelection(fresh, 0); // tap again unchecks
+        check("retap unchecks", FridgeSheet.selectedItems(ings, fresh)
+                .equals(Arrays.asList("garlic")), "");
+        FridgeSheet.setAllSelection(fresh, true);
+        check("select all", FridgeSheet.countChecked(fresh) == 8
+                && FridgeSheet.addButtonText(fresh).equals("ADD 8 TO SHOPPING LIST"), "");
+        FridgeSheet.setAllSelection(fresh, false);
+        check("select none", FridgeSheet.countChecked(fresh) == 0
+                && !FridgeSheet.canAdd(fresh), "");
+        FridgeSheet.toggleSelection(fresh, 99); // out of range: no crash, no change
+        FridgeSheet.toggleSelection(null, 0);
+        FridgeSheet.setAllSelection(null, true);
+        check("selection guards", FridgeSheet.countChecked(fresh) == 0
+                && FridgeSheet.newSelection(-3).length == 0, "");
+        // re-render preserves checks: selection array is the single source
+        boolean[] seq = FridgeSheet.newSelection(8);
+        FridgeSheet.toggleSelection(seq, 7);
+        FridgeSheet.toggleSelection(seq, 1);
+        FridgeSheet.toggleSelection(seq, 7);
+        FridgeSheet.toggleSelection(seq, 4);
+        check("toggle sequence payload exact", FridgeSheet.selectedItems(ings, seq)
+                .equals(Arrays.asList("vinegar", "oregano")), "");
+
         // --- toggle URL (row + done + item check for Code.gs) ---
         String tg = FridgeSheet.buildUrl(base, "t", "toggle",
                 new String[][]{{"row", "3"}, {"done", "TRUE"}, {"item", "Mac & Cheese"}});

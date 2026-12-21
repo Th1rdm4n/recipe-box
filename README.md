@@ -93,7 +93,7 @@ keystore at `~/.android/debug.keystore`. minSdk 26, targetSdk 34.
 
 Desktop tests run on a plain JVM with an org.json jar:
 `tests/TestParser.java` (42 checks), `tests/TestVideo.java` (25),
-`tests/TestFridge.java` (45 — Fridge Sheet URL encoding, dedupe, response
+`tests/TestFridge.java` (53 — Fridge Sheet URL encoding, dedupe, response
 parsing), and `tests/TestBackup.java` (36 — backup round-trip, secret
 exclusion, wrong-app/corrupt rejection, merge dedupe).
 

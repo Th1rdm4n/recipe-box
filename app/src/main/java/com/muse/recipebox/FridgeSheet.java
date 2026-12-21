@@ -259,6 +259,35 @@ public class FridgeSheet {
         return out;
     }
 
+    /** Fresh picker selection: NOTHING checked (v1.4.5). The picker used
+     *  to open all-checked; tapping wanted items unchecked them and the
+     *  rest were added (twice: Dec 20 12:54 AM and again that evening).
+     *  Opt-in only: the user taps exactly what to add. */
+    public static boolean[] newSelection(int size) {
+        return new boolean[Math.max(0, size)];
+    }
+
+    public static void toggleSelection(boolean[] checked, int idx) {
+        if (checked != null && idx >= 0 && idx < checked.length)
+            checked[idx] = !checked[idx];
+    }
+
+    public static void setAllSelection(boolean[] checked, boolean on) {
+        if (checked != null)
+            for (int i = 0; i < checked.length; i++) checked[i] = on;
+    }
+
+    /** ADD button label carries the exact count; disabled at zero. */
+    public static String addButtonText(boolean[] checked) {
+        int n = countChecked(checked);
+        return n == 0 ? "ADD TO SHOPPING LIST"
+                : "ADD " + n + " TO SHOPPING LIST";
+    }
+
+    public static boolean canAdd(boolean[] checked) {
+        return countChecked(checked) > 0;
+    }
+
     public static int countChecked(boolean[] checked) {
         int n = 0;
         if (checked != null) for (boolean b : checked) if (b) n++;
@@ -273,7 +302,7 @@ public class FridgeSheet {
             String current = url;
             for (int hop = 0; hop < 6; hop++) {
                 c = (HttpURLConnection) new URL(current).openConnection();
-                c.setRequestProperty("User-Agent", "RecipeBox/1.4.2 (Android)");
+                c.setRequestProperty("User-Agent", "RecipeBox/1.4.5 (Android)");
                 c.setRequestProperty("Accept", "application/json");
                 c.setRequestProperty("Accept-Encoding", "gzip");
                 c.setConnectTimeout(12000);

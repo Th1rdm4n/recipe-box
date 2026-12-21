@@ -284,3 +284,19 @@ she needs one tap back to the Fridge Hub calendar.
   TestBackup 36). No emulator — button/dialog traced in code, on-device
   tap test is Matthew's (phone: not-installed dialog if no Fridge Hub;
   Duet: launches Fridge Hub calendar).
+
+## v1.4.5 (Dec 20, 2026) — shopping picker opt-in (root cause)
+Matthew again: "added ALL instead of checked." Root cause was NOT a
+regression in selectedItems() — payload always equaled the checked set.
+The picker still OPENED with every ingredient checked (v1.4.1 enlarged
+rows/count but kept the all-checked default), so tapping wanted items
+unchecked them. His v1.4.1 log success meant he had un-tapped the rest.
+- Picker opens with NOTHING checked; tap exactly what to add.
+- ADD button label = "ADD N TO SHOPPING LIST", disabled at 0.
+- Select all/none kept; live "N of M checked"; rows render from the one
+  boolean[] (FridgeSheet.newSelection/toggleSelection/setAllSelection/
+  addButtonText/canAdd, desktop-tested incl. his tap-wanted flow).
+- Log: picker checked=N sent=N; add checked/sent/added/skipped.
+- Backup: Recipe-Box-v1.4.4-code11-backup.apk.
+- Tests: 156/156 (TestParser 42, TestVideo 25, TestFridge 53 incl. 8 new
+  picker checks, TestBackup 36). No emulator — tap test is Matthew's.

@@ -699,19 +699,21 @@ public class MainActivity extends Activity {
         }
         if (scaled.isEmpty()) { toast("No ingredients on this card"); return; }
         // Selection state: one boolean[]; every row renders straight from it
-        // and tapping a row flips it and re-renders that row + the count.
-        // Default all checked, shown checked, with the count in the button.
-        // (v1.3.0 used AlertDialog multi-choice with small stock checkboxes
-        // and an "uncheck what you have" message; Matthew tapped the 2 he
-        // wanted, unchecking them, and the other 6 were added.)
-        final boolean[] checked = new boolean[scaled.size()];
-        for (int i = 0; i < checked.length; i++) checked[i] = true;
+        // and tapping a row flips it and re-renders that row + count + button.
+        // NOTHING starts checked (v1.4.5): the old all-checked default meant
+        // tapping the items he wanted UNchecked them and everything else was
+        // added — happened Dec 20 12:54 AM and again that evening, because
+        // bigger rows (v1.4.1) never changed the inverted default. Opt-in:
+        // tap exactly what goes on the list. ADD button shows the count and
+        // stays disabled at zero, so an accidental tap adds nothing.
+        final boolean[] checked = FridgeSheet.newSelection(scaled.size());
+        final AlertDialog[] dlgRef = new AlertDialog[1];
 
         LinearLayout form = col();
         form.setPadding(dp(16), dp(8), dp(16), dp(8));
-        form.addView(text("Everything starts checked. Tap an ingredient to uncheck "
-                + "what you already have — only checked items are added. Items "
-                + "already on the fridge list are skipped automatically.", 15, INK));
+        form.addView(text("Tap the ingredients you need — only checked items "
+                + "are added. Nothing is selected yet. Items already on the "
+                + "fridge list are skipped automatically.", 15, INK));
         final TextView count = text("", 15, RED, true);
         form.addView(count);
         LinearLayout selRow = row();
@@ -721,6 +723,16 @@ public class MainActivity extends Activity {
         form.addView(selRow);
 
         final List<TextView> rows = new ArrayList<TextView>();
+        final Runnable refresh = new Runnable() { public void run() {
+            count.setText(shopCountText(checked, scaled.size()));
+            if (dlgRef[0] != null) {
+                Button b = dlgRef[0].getButton(DialogInterface.BUTTON_POSITIVE);
+                if (b != null) {
+                    b.setText(FridgeSheet.addButtonText(checked));
+                    b.setEnabled(FridgeSheet.canAdd(checked));
+                }
+            }
+        }};
         for (int i = 0; i < scaled.size(); i++) {
             final int idx = i;
             final TextView rowV = new TextView(this);
@@ -731,41 +743,42 @@ public class MainActivity extends Activity {
             lp.setMargins(0, dp(3), 0, dp(3));
             rowV.setLayoutParams(lp);
             rowV.setOnClickListener(new View.OnClickListener() { public void onClick(View v) {
-                checked[idx] = !checked[idx];
+                FridgeSheet.toggleSelection(checked, idx);
                 renderShopRow(rowV, scaled.get(idx), checked[idx]);
-                count.setText(shopCountText(checked, scaled.size()));
+                refresh.run();
             }});
             rows.add(rowV);
             form.addView(rowV);
-            renderShopRow(rowV, scaled.get(i), true);
+            renderShopRow(rowV, scaled.get(i), checked[i]);
         }
-        count.setText(shopCountText(checked, scaled.size()));
         all.setOnClickListener(new View.OnClickListener() { public void onClick(View v) {
-            for (int i = 0; i < checked.length; i++) {
-                checked[i] = true; renderShopRow(rows.get(i), scaled.get(i), true);
-            }
-            count.setText(shopCountText(checked, scaled.size()));
+            FridgeSheet.setAllSelection(checked, true);
+            for (int i = 0; i < checked.length; i++)
+                renderShopRow(rows.get(i), scaled.get(i), true);
+            refresh.run();
         }});
         none.setOnClickListener(new View.OnClickListener() { public void onClick(View v) {
-            for (int i = 0; i < checked.length; i++) {
-                checked[i] = false; renderShopRow(rows.get(i), scaled.get(i), false);
-            }
-            count.setText(shopCountText(checked, scaled.size()));
+            FridgeSheet.setAllSelection(checked, false);
+            for (int i = 0; i < checked.length; i++)
+                renderShopRow(rows.get(i), scaled.get(i), false);
+            refresh.run();
         }});
 
         ScrollView sv = new ScrollView(this); sv.addView(form);
-        new AlertDialog.Builder(this, R.style.DialogTheme)
+        dlgRef[0] = new AlertDialog.Builder(this, R.style.DialogTheme)
                 .setTitle("Add to shopping list" + (scaleFactor == 1.0 ? "" : " (" + scaleLabel() + ")"))
                 .setView(sv)
-                .setPositiveButton("Add checked", new DialogInterface.OnClickListener() {
+                .setPositiveButton(FridgeSheet.addButtonText(checked),
+                        new DialogInterface.OnClickListener() {
                     public void onClick(DialogInterface d, int w) {
                         List<String> selected = FridgeSheet.selectedItems(scaled, checked);
                         Fetcher.log("fridge add picker checked=" + selected.size()
-                                + " of " + scaled.size());
+                                + " of " + scaled.size() + " sent=" + selected.size());
                         if (selected.isEmpty()) toast("Nothing checked — nothing added");
                         else runAddToShopping(selected);
                     }})
                 .setNegativeButton("Cancel", null).show();
+        refresh.run(); // count + ADD 0 disabled from the first frame
     }
 
     void renderShopRow(TextView rowV, String item, boolean on) {
@@ -815,7 +828,7 @@ public class MainActivity extends Activity {
             }
             final int fAdded = added;
             final String fFailure = failure;
-            Fetcher.log("fridge add selected=" + selected.size() + " added=" + fAdded
+            Fetcher.log("fridge add checked=" + selected.size() + " sent=" + part.toAdd.size() + " added=" + fAdded
                     + " skipped=" + part.skipped.size() + " failed=" + (fFailure != null));
             ui.post(new Runnable() { public void run() {
                 prog.dismiss();
