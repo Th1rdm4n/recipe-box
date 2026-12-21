@@ -71,6 +71,17 @@ every tappable surface, cookbook-styled dialogs, AA-contrast text.
   current Fridge Hub `Code.gs` redeployed; single-dish planning keeps
   working against the old script. URL/token live only in the phone's
   app preferences.
+- **QR setup sharing (v1.8.0)** — connect a new family phone/tablet
+  in one scan instead of typing the long Apps Script URL. On a
+  connected device, ⚙ Settings → **SHARE SETUP** shows a QR code
+  (plus the same setup code as copyable text); on the new device,
+  Settings → **IMPORT SETUP** → **SCAN QR** (Camera2 preview + ZXing
+  decode) or paste the code. Import fills in the Sheet URL + token,
+  saves, runs the connection test, and prompts for **Your name** if
+  unset. The code is password-equivalent — the app says so before
+  showing it, and it is never logged. Same setup-code format as
+  Fridge Hub, so either app can share to the other. Full walkthrough
+  (template Sheet → deploy → share QR): [SETUP.md](SETUP.md).
 - **Shared cookbook sync (v1.5.0, optional)** — with the Fridge Sheet
   connected and **Your name** set in ⚙ Settings, every recipe syncs to a
   `Recipes` tab in the same shared Sheet, so all phones and the fridge
@@ -115,7 +126,12 @@ every tappable surface, cookbook-styled dialogs, AA-contrast text.
 ## Build
 
 Framework-only Java, programmatic views, no AndroidX, no Gradle.
-Manual pipeline: aapt → javac → d8 → zipalign → apksigner.
+Manual pipeline: aapt → javac → d8 → zipalign → apksigner. The one
+bundled library is ZXing core 3.5.4 (`libs/core-3.5.4.jar`, QR
+setup sharing; Apache-2.0, see `third-party/ZXing-LICENSE.txt`),
+fetched from Maven Central. Note: build-tools 34's bundled d8
+(R8 8.2.2) crashes on the ZXing jar, so `build.sh` prefers the
+cmdline-tools `r8.jar` for the dex step.
 
 ```
 ./build.sh
@@ -126,15 +142,20 @@ Requires JDK + Android SDK build-tools 34 / platform android-34, with
 `~/workspace/tools/android-env.sh` — adjust for your machine) and a debug
 keystore at `~/.android/debug.keystore`. minSdk 26, targetSdk 34.
 
-Desktop tests run on a plain JVM with an org.json jar (280 checks):
+Desktop tests run on a plain JVM with an org.json jar (333 checks):
 `tests/TestParser.java` (42), `tests/TestVideo.java` (25),
-`tests/TestFridge.java` (78 — Fridge Sheet URL encoding, dedupe, response
+`tests/TestFridge.java` (95 — Fridge Sheet URL encoding, dedupe, response
 and dinner-entries parsing, add/replace/dedupe), `tests/TestBackup.java`
 (36 — backup round-trip, secret exclusion, wrong-app/corrupt rejection,
-merge dedupe), `tests/TestSync.java` (37), and
+merge dedupe), `tests/TestSync.java` (37),
 `tests/TestCategories.java` (62 — keyword auto-suggest, manual override,
-filter/counts, category JSON/backup round-trip).
+filter/counts, category JSON/backup round-trip), and
+`tests/TestSetup.java` (36 — setup-code wire format/round-trip, every
+rejection path, ZXing QR encode→pixels/YUV→decode round-trip; needs
+`libs/core-3.5.4.jar` on the classpath too).
 
 ## License
 
-MIT — see [LICENSE](LICENSE).
+MIT — see [LICENSE](LICENSE). Bundled ZXing core 3.5.4 is Apache
+License 2.0 — see [third-party/ZXing-LICENSE.txt](third-party/ZXing-LICENSE.txt)
+(also in the app: Settings → OPEN SOURCE LICENSES).

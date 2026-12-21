@@ -508,3 +508,54 @@ TestCategories 62). Backup: Recipe-Box-v1.6.1-code15-backup.apk.
 No emulator — visual confirmation is Matthew's screenshot; dialog
 title/message styling relies on framework ids (guarded lookups, theme
 fallback if absent).
+
+## v1.8.0 (Dec 20 2026) — QR setup sharing (shared spec with Fridge Hub)
+Matthew approved. Connect a new family device by scanning a QR instead
+of typing the /exec URL + token.
+- PAYLOAD SPEC (must match Fridge Hub exactly): setup code =
+  "fridgehub-setup-v1:" + Base64URL(no padding) of UTF-8 JSON
+  {"v":1,"url":"<sheet /exec URL>","token":"<token>"}. Optional fields
+  allowed/ignored. QR encodes the full setup-code string.
+  SetupCode.java (pure, desktop-tested): hand-built JSON for exact
+  field order, JSONObject.quote escaping; decode tolerates paste
+  whitespace, rejects bad prefix/base64/JSON/missing-or-wrong-type
+  url/token/v!=1 with plain sentences that never echo the code.
+- SHARE SETUP (Settings, under CONNECTION): QR bitmap (ZXing encode,
+  EC level M, 720px) + copyable code text (tap code or COPY CODE) +
+  password-equivalent/family-only warning. Not connected -> explains
+  and offers Fridge Sheet connection / IMPORT SETUP instead.
+- IMPORT SETUP: paste field (clipboard code auto-prefilled) + IMPORT
+  CODE, and SCAN QR -> QrScanActivity (Camera2 TextureView preview,
+  back camera ~720p, Y-plane ZXing decode on bg thread, torch toggle,
+  wrong-QR hint, portrait). CAMERA runtime permission asked on tap;
+  denial -> paste-fallback message in the dialog. Camera feature
+  required=false so camera-less devices still install.
+- After import (scan or paste): decode + normalizeUrl, save URL/token,
+  open Fridge Sheet connection dialog with fields filled and TEST
+  CONNECTION auto-run; result reported plainly (failure: imported
+  settings stay saved, fix + retest or Disconnect). Your name prompt
+  fires if unset (via maybeSync on success, explicit on failure).
+- ZXing core 3.5.4 jar bundled at libs/core-3.5.4.jar (curl from
+  Maven Central, sha1 verified; Apache-2.0, third-party/ZXing-LICENSE.txt
+  in repo + assets copy in APK + Settings OPEN SOURCE LICENSES dialog).
+  QrCodes.java pure wrapper (encode BitMatrix; decodeYuv/decodePixels,
+  fast pass then TRY_HARDER).
+- BUILD GOTCHA: build-tools 34 d8 (R8 8.2.2) NPE-crashes on the ZXing
+  jar (pdf417 DecodedBitStreamParser$Mode) — same as Tiles jars.
+  build.sh now prefers $ANDROID_HOME/cmdline-tools/latest/lib/r8.jar
+  (8.2.33, verified) for dex, then libs/r8.jar, then build-tools d8.
+  APK 386KB -> ~665KB (whole ZXing core dexed, single classes.dex).
+- No logging of code/URL/token anywhere in the new flows (log lines:
+  "setup share shown" / "setup import saved" / camera error class).
+- Docs: SETUP.md (template Sheet copy with bound script -> set TOKEN
+  -> deploy web app -> connect first device -> SHARE/IMPORT QR steps,
+  security + troubleshooting); README feature/build/license sections.
+- Tests: 333/333 desktop (297 prior + TestSetup 36: exact wire bytes,
+  round-trips incl. unicode/escapes, optional fields, all rejections,
+  QR pixels + YUV + rotated round-trips, wrong-QR, blank frame).
+  Backup: Recipe-Box-v1.7.0-code16-backup.apk.
+- NOT device-tested: camera scan (preview orientation/aspect, decode
+  off a real screen, permission flow) — Matthew's tap test: Settings
+  SHARE SETUP on connected phone; on second device IMPORT SETUP ->
+  SCAN QR (allow camera) -> fields fill, test runs, name prompt if
+  unset; deny camera once to see paste fallback; paste path too.
