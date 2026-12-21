@@ -559,3 +559,25 @@ of typing the /exec URL + token.
   SHARE SETUP on connected phone; on second device IMPORT SETUP ->
   SCAN QR (allow camera) -> fields fill, test runs, name prompt if
   unset; deny camera once to see paste fallback; paste path too.
+
+## v1.8.1 (Dec 21 2026) — dialog title overlap fix + generic household copy
+Matthew's Dec 21 12:15 AM screenshot: Settings dialog title printed
+over the first content line, content scrolling under the title.
+- dialogShell(title, content): fixed Playfair header + red rule in our
+  own layout above the scrolling content; ALL 14 setView dialogs route
+  through it instead of Builder.setTitle (Settings, Fridge Sheet
+  connection, Share/Import setup, Categories, Add to shopping list,
+  Plan dinner, Save from link, Manual/Edit recipe, Fridge list, Edit
+  dinner, Day notes, Your name, Licenses). Message-only dialogs keep
+  stock title. Header area reserved; content cannot scroll under it.
+- Genericized hardcoded family names in UI copy: sync paragraph now
+  "everyone in your household"; clear-week/clear-checked/clear-dinner
+  messages likewise; name hint/toast generic. Name chips via
+  namePresets(): saved name leads (existing devices keep their chip),
+  then Person 1 / Person 2 / Fridge (max 3, Fridge always offered).
+  Saved names/ownership untouched.
+- Fridge Hub audited: same setTitle+setView pattern but no post-show
+  title restyle and no overlap reported; not changed this round.
+- Tests: 333/333 desktop unchanged. Backup:
+  Recipe-Box-v1.8.0-code17-backup.apk. No emulator — visual check is
+  Matthew's: open Settings, scroll; title stays put, nothing under it.

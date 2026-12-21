@@ -897,8 +897,7 @@ public class MainActivity extends Activity {
             form.addView(suggest);
             ScrollView sv = new ScrollView(this); sv.addView(form);
             showDlg(new AlertDialog.Builder(this, R.style.DialogTheme)
-                    .setTitle("Categories")
-                    .setView(sv)
+                    .setView(dialogShell("Categories", sv))
                     .setPositiveButton("Save", new DialogInterface.OnClickListener() {
                         public void onClick(DialogInterface d, int w) {
                             r.categories = Categories.normalize(
@@ -1099,7 +1098,7 @@ public class MainActivity extends Activity {
         }});
 
         ScrollView sv = new ScrollView(this); sv.addView(form);
-        showDlg(new AlertDialog.Builder(this, R.style.DialogTheme).setTitle("Fridge Sheet connection").setView(sv)
+        showDlg(new AlertDialog.Builder(this, R.style.DialogTheme).setView(dialogShell("Fridge Sheet connection", sv))
                 .setNegativeButton("Close", null));
         if (imported) test.performClick();
     }
@@ -1176,7 +1175,7 @@ public class MainActivity extends Activity {
                     + "paste it only into IMPORT SETUP on a family device.", 14, MUTED));
             ScrollView sv = new ScrollView(this); sv.addView(form);
             showDlg(new AlertDialog.Builder(this, R.style.DialogTheme)
-                    .setTitle("Share setup").setView(sv)
+                    .setView(dialogShell("Share setup", sv))
                     .setNegativeButton("Close", null));
             Fetcher.log("setup share shown"); // never the code itself
         } catch (Exception e) {
@@ -1259,7 +1258,7 @@ public class MainActivity extends Activity {
                 }});
             ScrollView sv = new ScrollView(this); sv.addView(form);
             importDialog = showDlg(new AlertDialog.Builder(this, R.style.DialogTheme)
-                    .setTitle("Import setup").setView(sv)
+                    .setView(dialogShell("Import setup", sv))
                     .setNegativeButton("Close", null));
         } catch (Exception e) {
             Fetcher.log("import setup dialog error: " + e.getClass().getSimpleName());
@@ -1436,8 +1435,7 @@ public class MainActivity extends Activity {
 
         ScrollView sv = new ScrollView(this); sv.addView(form);
         dlgRef[0] = showDlg(new AlertDialog.Builder(this, R.style.DialogTheme)
-                .setTitle("Add to shopping list" + (scaleFactor == 1.0 ? "" : " (" + scaleLabel() + ")"))
-                .setView(sv)
+                .setView(dialogShell("Add to shopping list" + (scaleFactor == 1.0 ? "" : " (" + scaleLabel() + ")"), sv))
                 .setPositiveButton(FridgeSheet.addButtonText(checked),
                         new DialogInterface.OnClickListener() {
                     public void onClick(DialogInterface d, int w) {
@@ -1558,8 +1556,7 @@ public class MainActivity extends Activity {
             }
             ScrollView sv = new ScrollView(this); sv.addView(form);
             dlgRef[0] = showDlg(new AlertDialog.Builder(this, R.style.DialogTheme)
-                    .setTitle("Plan dinner — which day?")
-                    .setView(sv)
+                    .setView(dialogShell("Plan dinner — which day?", sv))
                     .setNegativeButton("Cancel", null));
         } catch (Exception e) {
             Fetcher.log("plan dinner dialog error: " + e);
@@ -1709,7 +1706,7 @@ public class MainActivity extends Activity {
                     | InputType.TYPE_TEXT_VARIATION_URI);
             form.addView(in);
             showDlg(new AlertDialog.Builder(this, R.style.DialogTheme)
-                .setTitle("Save recipe from link").setView(form)
+                .setView(dialogShell("Save recipe from link", form))
                 .setPositiveButton("Save", new android.content.DialogInterface.OnClickListener() {
                     public void onClick(android.content.DialogInterface d, int w) {
                         String url = RecipeParser.extractUrl(in.getText().toString());
@@ -1747,7 +1744,7 @@ public class MainActivity extends Activity {
             src.setSingleLine(true);
             ScrollView sv = new ScrollView(this); sv.addView(form);
             showDlg(new AlertDialog.Builder(this, R.style.DialogTheme)
-                .setTitle(existing == null ? "Manual recipe" : "Edit recipe").setView(sv)
+                .setView(dialogShell(existing == null ? "Manual recipe" : "Edit recipe", sv))
                 .setPositiveButton("Save", new android.content.DialogInterface.OnClickListener() {
                     public void onClick(android.content.DialogInterface d, int w) {
                         Recipe r = existing == null ? new Recipe() : existing;
@@ -2079,6 +2076,49 @@ public class MainActivity extends Activity {
         } catch (Exception ignored) {}
     }
 
+    /** Dialog shell (v1.8.1): fixed title header ABOVE the scrolling
+     *  content, in our own layout. AlertDialog's built-in title panel
+     *  overlapped the first content line when the custom view was a
+     *  tall ScrollView (Matthew's Dec 21 2026 Settings screenshot:
+     *  "Settings" printed over the sync paragraph, content scrolling
+     *  under the title). Every setView dialog now routes its title
+     *  through here instead of Builder.setTitle, so the header area
+     *  is reserved and content can never scroll under it. Message-only
+     *  dialogs keep the stock title (nothing scrolls). */
+    View dialogShell(String title, View content) {
+        LinearLayout root = col();
+        root.setBackgroundColor(PAGE);
+        TextView t = text(title, 20, DARKRED);
+        t.setTypeface(display());
+        t.setMaxLines(2);
+        t.setEllipsize(TextUtils.TruncateAt.END);
+        t.setPadding(dp(20), dp(16), dp(20), dp(8));
+        root.addView(t);
+        root.addView(rule(RED, 1));
+        // Wrap height: header measures first, ScrollView gets the
+        // remaining dialog height and scrolls inside it.
+        root.addView(content, new LinearLayout.LayoutParams(-1, -2));
+        return root;
+    }
+
+    /** Name-chip presets (v1.8.1): no hardcoded family names. The
+     *  saved name (if any) leads so existing devices keep their chip;
+     *  generic placeholders fill the rest. Saved names themselves are
+     *  untouched — ownership still keys off the stored string. */
+    String[] namePresets() {
+        java.util.LinkedHashSet<String> out = new java.util.LinkedHashSet<String>();
+        String saved = yourName();
+        if (!saved.isEmpty()) out.add(saved);
+        out.add("Person 1");
+        out.add("Person 2");
+        out.add("Fridge");
+        java.util.List<String> list = new ArrayList<String>(out);
+        if (list.size() > 3) list = list.subList(0, 3);
+        // Fridge always offered (shared kitchen tablet is a real case)
+        if (!list.contains("Fridge")) list.set(list.size() - 1, "Fridge");
+        return list.toArray(new String[0]);
+    }
+
     void styleDialogButton(Button b, int color) {
         if (b == null) return;
         b.setTypeface(condensed());
@@ -2121,20 +2161,20 @@ public class MainActivity extends Activity {
                     14, MUTED));
             form.addView(section("SHARED COOKBOOK SYNC"));
             form.addView(text("With the Fridge Sheet connected, every recipe "
-                    + "syncs to the shared Sheet so Matthew, Kelly and the "
-                    + "fridge Duet see the same cookbook — favorites, notes "
+                    + "syncs to the shared Sheet so everyone in your "
+                    + "household sees the same cookbook — favorites, notes "
                     + "and cooked counts included. Anyone can edit a card; "
                     + "only the person who added it can delete it.", 14, MUTED));
             form.addView(fieldLabel("Your name"));
             final EditText nameIn = new EditText(this);
-            nameIn.setHint("Matthew, Kelly, or Fridge");
+            nameIn.setHint("e.g. Person 1, Person 2, or Fridge");
             styleField(nameIn);
             nameIn.setSingleLine(true);
             nameIn.setText(yourName());
             form.addView(nameIn);
             LinearLayout nameChips = row();
             final List<Button> presetBtns = new ArrayList<Button>();
-            final String[] presets = {"Matthew", "Kelly", "Fridge"};
+            final String[] presets = namePresets();
             for (int pi = 0; pi < presets.length; pi++) {
                 final String preset = presets[pi];
                 Button pc = chip(preset, preset.equals(yourName()));
@@ -2231,7 +2271,7 @@ public class MainActivity extends Activity {
             verV.setPadding(0, dp(8), 0, dp(4));
             form.addView(verV);
             ScrollView sv = new ScrollView(this); sv.addView(form);
-            showDlg(new AlertDialog.Builder(this, R.style.DialogTheme).setTitle("Settings").setView(sv)
+            showDlg(new AlertDialog.Builder(this, R.style.DialogTheme).setView(dialogShell("Settings", sv))
                     .setNegativeButton("Close", null));
         } catch (Exception e) {
             Fetcher.log("settings dialog error: " + e);
@@ -2482,7 +2522,7 @@ public class MainActivity extends Activity {
         Button refresh = outlineBtn("↻  REFRESH");
         form.addView(refresh);
         ScrollView sv = new ScrollView(this); sv.addView(form);
-        showDlg(new AlertDialog.Builder(this, R.style.DialogTheme).setTitle("Fridge list").setView(sv)
+        showDlg(new AlertDialog.Builder(this, R.style.DialogTheme).setView(dialogShell("Fridge list", sv))
                 .setNegativeButton("Close", null));
         refresh.setOnClickListener(new View.OnClickListener() { public void onClick(View v) {
             loadFridgeView(body);
@@ -2673,7 +2713,7 @@ public class MainActivity extends Activity {
             }});
             body.addView(clearBtn);
             body.addView(text("Clear checked deletes those rows from the shared "
-                    + "Sheet for everyone (fridge + Kelly see them gone too).", 13, MUTED));
+                    + "Sheet for everyone (every connected device sees them gone too).", 13, MUTED));
         }
     }
 
@@ -2732,8 +2772,7 @@ public class MainActivity extends Activity {
             renderEditEntries(entriesBox, working);
             ScrollView sv = new ScrollView(this); sv.addView(form);
             showDlg(new AlertDialog.Builder(this, R.style.DialogTheme)
-                    .setTitle("Edit " + FridgeSheet.DAY_NAMES[dayIdx] + " dinner")
-                    .setView(sv)
+                    .setView(dialogShell("Edit " + FridgeSheet.DAY_NAMES[dayIdx] + " dinner", sv))
                     .setPositiveButton("SAVE", new DialogInterface.OnClickListener() {
                         public void onClick(DialogInterface d, int w) {
                             // A typed-but-not-added dish counts too.
@@ -2814,8 +2853,7 @@ public class MainActivity extends Activity {
             form.addView(input);
             ScrollView sv = new ScrollView(this); sv.addView(form);
             showDlg(new AlertDialog.Builder(this, R.style.DialogTheme)
-                    .setTitle(FridgeSheet.DAY_NAMES[dayIdx] + " notes")
-                    .setView(sv)
+                    .setView(dialogShell(FridgeSheet.DAY_NAMES[dayIdx] + " notes", sv))
                     .setPositiveButton("SAVE", new DialogInterface.OnClickListener() {
                         public void onClick(DialogInterface d, int w) {
                             doWriteDinnerNotes(body, dayIdx,
@@ -2874,8 +2912,8 @@ public class MainActivity extends Activity {
                     .setTitle("Clear the whole week?")
                     .setMessage("Clear dishes AND notes for all seven "
                             + "days (Mon–Sun)? This removes them from the "
-                            + "shared Sheet itself — the fridge and Kelly "
-                            + "will see the week empty. The shopping list "
+                            + "shared Sheet itself — everyone in your "
+                            + "household will see the week empty. The shopping list "
                             + "is not touched.")
                     .setPositiveButton("Clear week", new DialogInterface.OnClickListener() {
                         public void onClick(DialogInterface d, int w) {
@@ -2916,7 +2954,7 @@ public class MainActivity extends Activity {
                     .setTitle("Clear checked items?")
                     .setMessage("Delete " + done + " checked-off item(s) from the "
                             + "shared shopping list? This removes them from the "
-                            + "Sheet itself — the fridge and Kelly will see them gone.")
+                            + "Sheet itself — everyone in your household will see them gone.")
                     .setPositiveButton("Clear checked", new DialogInterface.OnClickListener() {
                         public void onClick(DialogInterface d, int w) { clearChecked(body); }
                     })
@@ -3226,7 +3264,7 @@ public class MainActivity extends Activity {
         }
     }
 
-    /** First-sync name prompt: Matthew / Kelly / Fridge presets or any
+    /** First-sync name prompt: generic presets (namePresets) or any
      *  free-text name. Ownership (delete rights) keys off this name. */
     void promptNameDialog() {
         try {
@@ -3245,7 +3283,7 @@ public class MainActivity extends Activity {
             form.addView(nameIn);
             LinearLayout chips = row();
             final List<Button> presetBtns = new ArrayList<Button>();
-            final String[] presets = {"Matthew", "Kelly", "Fridge"};
+            final String[] presets = namePresets();
             for (int pi = 0; pi < presets.length; pi++) {
                 final String preset = presets[pi];
                 Button pc = chip(preset, false);
@@ -3265,14 +3303,13 @@ public class MainActivity extends Activity {
             form.addView(chips);
             ScrollView nameSv = new ScrollView(this); nameSv.addView(form);
             showDlg(new AlertDialog.Builder(this, R.style.DialogTheme)
-                    .setTitle("Your name")
-                    .setView(nameSv)
+                    .setView(dialogShell("Your name", nameSv))
                     .setPositiveButton("Save & sync",
                             new DialogInterface.OnClickListener() {
                         public void onClick(DialogInterface d, int w) {
                             String n = nameIn.getText().toString().trim();
                             if (n.isEmpty()) {
-                                toast("Type a name first — Matthew, Kelly, or Fridge");
+                                toast("Type a name first — e.g. Person 1, Person 2, or Fridge");
                                 namePromptShown = false;
                                 return;
                             }
@@ -3315,7 +3352,7 @@ public class MainActivity extends Activity {
             t.setPadding(dp(20), dp(10), dp(20), dp(14));
             ScrollView sv = new ScrollView(this); sv.addView(t);
             showDlg(new AlertDialog.Builder(this, R.style.DialogTheme)
-                    .setTitle("Open source licenses").setView(sv)
+                    .setView(dialogShell("Open source licenses", sv))
                     .setNegativeButton("Close", null));
         } catch (Exception e) {
             toastLong("Couldn't open licenses: " + e.getMessage());

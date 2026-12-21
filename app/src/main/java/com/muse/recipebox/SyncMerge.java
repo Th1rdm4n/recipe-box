@@ -68,8 +68,8 @@ public class SyncMerge {
         return sameOwner(r.owner, yourName);
     }
 
-    /** Dynamic non-owner message, e.g. "Only Kelly can delete this recipe
-     *  — Kelly added it. You can still edit it." */
+    /** Dynamic non-owner message, e.g. "Only Sam can delete this recipe
+     *  — Sam added it. You can still edit it." */
     public static String deleteBlockedMessage(Recipe r, String yourName) {
         String owner = (r == null || r.owner == null) ? "" : r.owner.trim();
         if (owner.isEmpty()) return "";
