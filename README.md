@@ -29,10 +29,18 @@ with dotted leaders, and printed-page recipe cards with red section rules.
   ½×/1×/2×/3× ingredient scaler, tap-to-strike ingredient checklist,
   numbered steps, notes, favorites, mark-cooked counter, share as text.
 - **Library** — search, All/Favorites/Recent filters, sorting, image cache.
+- **Fridge Hub button** — the header's filled **⌂ FRIDGE HUB** button
+  (library and recipe card) launches the companion
+  [Fridge Hub](https://github.com/Th1rdm4n/fridge-hub) app, so a fridge
+  tablet pulled down for cooking gets back to its calendar in one tap.
+  If Fridge Hub isn't installed on the device, it says so plainly.
+  Not to be confused with the outlined **Fridge list** button beside it,
+  which opens the dinner-menu/shopping-list viewer below.
 - **Fridge Sheet connection (optional)** — if you run the companion
-  [Fridge Hub](https://github.com/Th1rdm4n/fridge-hub) tablet, paste the same
+  Fridge Hub tablet, paste the same
   Apps Script `/exec` URL + token from its Settings into Recipe Box
-  (library header → **Fridge**). Then a recipe card gets
+  (⚙ Settings → Fridge Sheet connection; view the list via the library
+  header's **Fridge list** button). Then a recipe card gets
   **ADD TO SHOPPING LIST** (checklist of the ingredients at the current
   ½×/1×/2×/3× scale; items already on the shared list are skipped) and
   **PLAN DINNER** (pick Mon–Sun, confirms before overwriting an existing

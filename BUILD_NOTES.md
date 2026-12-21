@@ -259,3 +259,28 @@ no OAuth / Play Services / new permissions:
   Suite total 148/148 (TestParser 42, TestVideo 25, TestFridge 45,
   TestBackup 36). No emulator — SAF picker + dialogs traced in code,
   on-device tap test is Matthew's.
+
+## v1.4.4 (Dec 20, 2026) — FRIDGE HUB launcher button
+Kelly may pull the Duet off the (magnetic) fridge to cook with Recipe Box;
+she needs one tap back to the Fridge Hub calendar.
+- Header gains a second row under the script title (readable on phone
+  portrait and Duet landscape alike): outlined "Fridge list" (the existing
+  Sheet dinner/shopping viewer, renamed from "Fridge" for clarity; dialog
+  title renamed to match) beside a filled-cream "⌂ FRIDGE HUB" button.
+  Recipe-card header gets FRIDGE HUB too — that's the cooking screen.
+  Gear/Settings stays top-right of the library header.
+- launchFridgeHub(): getLaunchIntentForPackage("com.muse.fridgehub") +
+  FLAG_ACTIVITY_NEW_TASK (brings Fridge Hub's existing task forward),
+  try/catch, attempt/result logged ("fridge hub launch ..."). Not
+  installed -> dialog "Fridge Hub isn't installed on this device..." —
+  expected on a phone without Fridge Hub, not an error.
+- Manifest <queries><package android:name="com.muse.fridgehub"/></queries>
+  is REQUIRED: targeting SDK 34, Android 11+ package visibility otherwise
+  makes getLaunchIntentForPackage return null even when Fridge Hub is
+  installed. Verified present in the compiled APK manifest (aapt xmltree).
+- No other flow changed; version footer already reads versionName.
+- Backup of previous build: Recipe-Box-v1.4.3-code10-backup.apk.
+- Tests: 148/148 desktop (TestParser 42, TestVideo 25, TestFridge 45,
+  TestBackup 36). No emulator — button/dialog traced in code, on-device
+  tap test is Matthew's (phone: not-installed dialog if no Fridge Hub;
+  Duet: launches Fridge Hub calendar).

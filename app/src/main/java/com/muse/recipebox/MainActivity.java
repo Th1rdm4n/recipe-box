@@ -1006,15 +1006,22 @@ public class MainActivity extends Activity {
 
     // ---------- ui helpers ----------
     LinearLayout header(String title, boolean library) {
-        // Red cookbook-cover band: white script title + bold condensed subtitle
-        LinearLayout h = row();
+        // Red cookbook-cover band: white script title + bold condensed subtitle.
+        // Second row (v1.4.4): "Fridge list" (the Sheet dinner/shopping viewer)
+        // and the filled "FRIDGE HUB" button that launches the Fridge Hub app,
+        // so Kelly can pull the Duet off the fridge to cook and get back to the
+        // calendar in one tap. A second row keeps both labels readable on a
+        // phone in portrait as well as the Duet in landscape. The recipe card
+        // gets FRIDGE HUB too — that's the screen she's cooking from.
+        LinearLayout h = col();
         h.setBackgroundColor(RED);
-        h.setPadding(dp(16), dp(12), dp(12), dp(12));
-        h.setGravity(Gravity.CENTER_VERTICAL);
+        h.setPadding(dp(16), dp(12), dp(12), dp(10));
+        LinearLayout top = row();
+        top.setGravity(Gravity.CENTER_VERTICAL);
         if (!library) {
             Button back = headerBtn("‹ Library");
             back.setOnClickListener(new View.OnClickListener() { public void onClick(View v) { showLibrary(); }});
-            h.addView(back);
+            top.addView(back);
         }
         LinearLayout titles = col();
         TextView script = new TextView(this);
@@ -1032,18 +1039,63 @@ public class MainActivity extends Activity {
         sub.setLetterSpacing(0.18f);
         sub.setPadding(dp(2), 0, 0, 0);
         titles.addView(sub);
-        h.addView(titles, weight());
+        top.addView(titles, weight());
         if (library) {
-            Button fridge = headerBtn("Fridge");
-            fridge.setOnClickListener(new View.OnClickListener() { public void onClick(View v) { fridgeViewerDialog(); }});
-            h.addView(fridge);
             Button gear = headerBtn("⚙");
             gear.setTextSize(22);
             gear.setContentDescription("Settings");
             gear.setOnClickListener(new View.OnClickListener() { public void onClick(View v) { settingsDialog(); }});
-            h.addView(gear);
+            top.addView(gear);
         }
+        h.addView(top);
+        LinearLayout actions = row();
+        actions.setGravity(Gravity.CENTER_VERTICAL | Gravity.END);
+        if (library) {
+            Button fridge = headerBtn("Fridge list");
+            fridge.setContentDescription("Fridge list — dinner menu and shopping list");
+            fridge.setOnClickListener(new View.OnClickListener() { public void onClick(View v) { fridgeViewerDialog(); }});
+            actions.addView(fridge, weight());
+        }
+        Button hub = headerBtn("⌂  FRIDGE HUB");
+        // Filled cream, dark-red text: visually the "leave / go back" button,
+        // distinct from the outlined Fridge list viewer beside it.
+        hub.setTextColor(DARKRED);
+        hub.setBackground(roundStroke(CREAM, 4, 0xFFFFE9B8, 1));
+        hub.setContentDescription("Open the Fridge Hub app — back to the fridge calendar");
+        hub.setOnClickListener(new View.OnClickListener() { public void onClick(View v) { launchFridgeHub(); }});
+        actions.addView(hub, weight());
+        h.addView(actions);
         return h;
+    }
+
+    // ---------- Fridge Hub launcher (v1.4.4) ----------
+    // Opens the companion Fridge Hub app (com.muse.fridgehub) so the Duet can
+    // come off the fridge for cooking and go back to the calendar in one tap.
+    // The manifest <queries> entry is what makes the package visible at all
+    // on Android 11+ / targetSdk 34. Not installed (e.g. Matthew's phone,
+    // where Fridge Hub may not live) -> plain-language dialog, no crash.
+    void launchFridgeHub() {
+        try {
+            Fetcher.log("fridge hub launch attempt");
+            Intent i = getPackageManager().getLaunchIntentForPackage("com.muse.fridgehub");
+            if (i == null) {
+                Fetcher.log("fridge hub launch: not installed on this device");
+                new AlertDialog.Builder(this, R.style.DialogTheme)
+                        .setTitle("Fridge Hub")
+                        .setMessage("Fridge Hub isn't installed on this device. "
+                                + "It lives on the fridge tablet — this button takes "
+                                + "you back to its calendar when Recipe Box is "
+                                + "running there.")
+                        .setPositiveButton("OK", null).show();
+                return;
+            }
+            i.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
+            startActivity(i);
+            Fetcher.log("fridge hub launch ok");
+        } catch (Exception e) {
+            Fetcher.log("fridge hub launch error: " + e);
+            toast("Couldn't open Fridge Hub: " + e.getMessage());
+        }
     }
 
     Button headerBtn(String label) {
@@ -1343,7 +1395,7 @@ public class MainActivity extends Activity {
         Button refresh = outlineBtn("↻  REFRESH");
         form.addView(refresh);
         ScrollView sv = new ScrollView(this); sv.addView(form);
-        new AlertDialog.Builder(this, R.style.DialogTheme).setTitle("Fridge").setView(sv)
+        new AlertDialog.Builder(this, R.style.DialogTheme).setTitle("Fridge list").setView(sv)
                 .setNegativeButton("Close", null).show();
         refresh.setOnClickListener(new View.OnClickListener() { public void onClick(View v) {
             loadFridgeView(body);
