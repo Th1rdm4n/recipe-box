@@ -57,11 +57,17 @@ with dotted leaders, and printed-page recipe cards with red section rules.
   **PLAN DINNER** (pick Mon–Sun; a day can hold several dishes — if the
   day already has entries you choose **ADD TO DAY** or **REPLACE ALL**,
   and linked dishes tap straight to their cards from the fridge). The
-  **Fridge list** viewer edits any day directly (**EDIT** per day: add a
-  plain-text dish, delete an entry, clear the day). Multi-dish days
-  need the current Fridge Hub `Code.gs` redeployed; single-dish
-  planning keeps working against the old script. URL/token live only
-  in the phone's app preferences.
+  **Fridge list** viewer edits any day directly (**✎ EDIT** per day: add a
+  plain-text dish, delete an entry, clear the day) and keeps per-day
+  cooking notes (**📝 NOTES** per day, shown under the day's dishes —
+  e.g. instructions for whoever's cooking; a tinted NOTES pill means a
+  note exists). Days are persistent Mon–Sun slots with no date attached:
+  menus stay until replaced or cleared — **CLEAR WEEK** (with confirm)
+  wipes dishes and notes for all seven days; clearing a day's dishes
+  leaves its note, and vice versa. Multi-dish days and notes need the
+  current Fridge Hub `Code.gs` redeployed; single-dish planning keeps
+  working against the old script. URL/token live only in the phone's
+  app preferences.
 - **Shared cookbook sync (v1.5.0, optional)** — with the Fridge Sheet
   connected and **Your name** set in ⚙ Settings, every recipe syncs to a
   `Recipes` tab in the same shared Sheet, so all phones and the fridge

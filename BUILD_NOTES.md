@@ -402,3 +402,44 @@ resets to the top" + categories + multiple recipes per dinner day.
   TestCategories 62 new). No emulator — dialogs traced in code,
   on-device tap test is Matthew's.
 - Backup: Recipe-Box-v1.5.0-code13-backup.apk.
+
+## v1.6.1 (Dec 20 2026) — pretty EDIT/NOTES pills, per-day notes, clear week
+Matthew's screenshot: Fridge list DINNER THIS WEEK with big beige EDIT
+blocks per day. Asked prettier Edit buttons, a NOTES button beside it
+(Kelly cooking instructions), and whether day menus overwrite weekly.
+- WEEK BEHAVIOR (verified in code): Mon-Sun are persistent slots keyed
+  only by day name (FridgeSheet.DAYS / Sheet Dinner rows). No date or
+  week key anywhere in the client, no Calendar/LocalDate dinner logic,
+  no auto-clear/rollover. A menu stays until replaced (PLAN DINNER
+  REPLACE ALL / day editor SAVE) or cleared (CLEAR DAY / CLEAR WEEK).
+  The viewer now says so in one line above CLEAR WEEK.
+- Day rows: compact pill buttons (pillBtn: cream PAGE bg, red outline,
+  red condensed small-caps, 12sp, 10x4dp padding, min sizes zeroed,
+  fully rounded) — "✎ EDIT" + "📝 NOTES" beside the day name (name
+  takes leftover width, pills wrap labels, entries + note below full
+  width, so no phone-width overflow). NOTES pill is red-tinted filled
+  when the day already has a note.
+- Notes (shared spec with Fridge Hub/Code.gs): Sheet Dinner column D;
+  get rows carry notes; write = GET action=dinnerNotes&day=Mon&notes=X
+  (token like others; empty notes clears D only). Entry writes never
+  touch notes; CLEAR DAY clears entries only (editor text says so);
+  notes clear only in the notes dialog or CLEAR WEEK. Note shows
+  under the day's entries, italic, "📝 " prefix. NOTES opens a
+  multiline editor (prefilled, SAVE / CLEAR NOTE / CANCEL, plain
+  LinearLayout+ScrollView, try/catch+toast); save reloads the viewer.
+  Pre-v1.6.1 script ("Unknown action") -> redeploy instruction, Sheet
+  unchanged, editor reopens with the typed text so nothing typed is
+  lost. Note text never logged (day + char count only).
+- CLEAR WEEK button in the dinner section with confirm: GET
+  action=dinnerClearWeek clears entries+notes all 7 days server-side;
+  shopping untouched. Old script -> same redeploy message.
+- Parse hardening: notes absent (legacy row) / JSON null / "" -> no
+  note; string trimmed at ends, internal line breaks kept; object
+  form {text|value|note} unwrapped instead of printing raw JSON.
+- Tests: 297/297 desktop (TestParser 42, TestVideo 25, TestFridge 95
+  incl. 17 new notes/clear-week checks, TestBackup 36, TestSync 37,
+  TestCategories 62). No emulator — dialogs traced in code, on-device
+  tap test is Matthew's. REQUIRES new Code.gs redeployed as NEW
+  VERSION for notes/clear-week writes (viewer + dishes keep working
+  against the old script; notes just read as absent).
+- Backup: Recipe-Box-v1.6.0-code14-backup.apk.

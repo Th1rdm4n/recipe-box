@@ -1809,12 +1809,18 @@ public class MainActivity extends Activity {
             final int dayIdx = i;
             final List<FridgeSheet.DinnerEntry> entries =
                     FridgeSheet.copyEntries(data.dinnerEntries[i]);
+            final String notes = data.dinnerNotes[i] == null
+                    ? "" : data.dinnerNotes[i];
+            // Day name takes the leftover width; the two compact pills
+            // wrap their labels, so the row fits a phone-width dialog.
+            // Entries and the note render below, full width.
             LinearLayout dayRow = row();
             dayRow.setGravity(Gravity.CENTER_VERTICAL);
+            dayRow.setPadding(0, dp(6), 0, dp(2));
             TextView dayLabel = text(FridgeSheet.DAY_NAMES[i], 16,
-                    entries.isEmpty() ? MUTED : INK, true);
+                    entries.isEmpty() && notes.trim().isEmpty() ? MUTED : INK, true);
             dayRow.addView(dayLabel, weight());
-            Button editDay = chip("EDIT", false);
+            Button editDay = pillBtn("✎ EDIT", false);
             editDay.setContentDescription("Edit "
                     + FridgeSheet.DAY_NAMES[i] + " dinner");
             editDay.setOnClickListener(new View.OnClickListener() {
@@ -1822,6 +1828,15 @@ public class MainActivity extends Activity {
                     editDinnerDayDialog(body, dayIdx, entries);
                 }});
             dayRow.addView(editDay);
+            Button notesDay = pillBtn("📝 NOTES", data.hasNote(i));
+            notesDay.setContentDescription((data.hasNote(i)
+                    ? "Edit notes for " : "Add notes for ")
+                    + FridgeSheet.DAY_NAMES[i] + " dinner");
+            notesDay.setOnClickListener(new View.OnClickListener() {
+                public void onClick(View v) {
+                    dinnerNotesDialog(body, dayIdx, notes);
+                }});
+            dayRow.addView(notesDay);
             body.addView(dayRow);
             if (entries.isEmpty()) {
                 TextView none = text("    (nothing planned)", 15, MUTED);
@@ -1841,7 +1856,24 @@ public class MainActivity extends Activity {
                 }
                 body.addView(t);
             }
+            if (data.hasNote(i)) {
+                TextView note = text("    📝 " + notes.trim(), 15, MUTED);
+                note.setTypeface(Typeface.create("serif", Typeface.ITALIC));
+                note.setPadding(dp(4), dp(2), dp(4), dp(6));
+                body.addView(note);
+            }
         }
+        // Menus are persistent Mon-Sun slots with no date attached:
+        // they stay put week after week until replaced or cleared.
+        body.addView(text("Menus stay until you replace or clear them — "
+                + "they don't roll over or clear on their own each week.",
+                13, MUTED));
+        Button clearWeek = outlineBtn("CLEAR WEEK");
+        clearWeek.setContentDescription(
+                "Clear all seven dinner days, dishes and notes");
+        clearWeek.setOnClickListener(new View.OnClickListener() {
+            public void onClick(View v) { confirmClearWeek(body); }});
+        body.addView(clearWeek);
         body.addView(section("SHOPPING LIST"));
         if (data.shopping.isEmpty()) {
             body.addView(text("The list is empty.", 15, MUTED));
@@ -1946,7 +1978,9 @@ public class MainActivity extends Activity {
                 }});
             form.addView(clearDay);
             form.addView(text("📖 = linked recipe. Changes write to the "
-                    + "shared Sheet on SAVE; CANCEL leaves the day as-is.",
+                    + "shared Sheet on SAVE; CANCEL leaves the day as-is. "
+                    + "CLEAR DAY clears dishes only — the day's 📝 note "
+                    + "stays (clear it from NOTES).",
                     13, MUTED));
             renderEditEntries(entriesBox, working);
             ScrollView sv = new ScrollView(this); sv.addView(form);
@@ -1997,6 +2031,139 @@ public class MainActivity extends Activity {
             rowL.addView(del);
             box.addView(rowL);
         }
+    }
+
+    /**
+     * Per-day cooking notes editor (v1.6.1): multiline, prefilled.
+     * SAVE writes via dinnerNotes, CLEAR NOTE sends empty notes
+     * (clears Sheet column D only — dishes stay), CANCEL touches
+     * nothing. Plain LinearLayout in a ScrollView, try/catch + toast.
+     */
+    void dinnerNotesDialog(final LinearLayout body, final int dayIdx,
+                           final String current) {
+        try {
+            LinearLayout form = col();
+            form.setPadding(dp(16), dp(8), dp(16), dp(8));
+            form.addView(text("Cooking instructions for "
+                    + FridgeSheet.DAY_NAMES[dayIdx]
+                    + " — shown under the day on the fridge list.",
+                    14, MUTED));
+            final EditText input = new EditText(this);
+            input.setHint("e.g. Start the rice at 5, sauce on low, "
+                    + "chicken rests 10 minutes…");
+            input.setText(current == null ? "" : current);
+            input.setSelection(input.getText().length());
+            input.setSingleLine(false);
+            input.setMinLines(4);
+            input.setGravity(Gravity.TOP);
+            input.setInputType(InputType.TYPE_CLASS_TEXT
+                    | InputType.TYPE_TEXT_FLAG_MULTI_LINE
+                    | InputType.TYPE_TEXT_FLAG_CAP_SENTENCES);
+            input.setTypeface(serif(false));
+            input.setTextColor(INK);
+            input.setHintTextColor(MUTED);
+            input.setBackground(roundStroke(PAGE, 4, TAN, 1));
+            input.setPadding(dp(12), dp(10), dp(12), dp(10));
+            LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(-1, -2);
+            lp.setMargins(0, dp(6), 0, dp(6));
+            input.setLayoutParams(lp);
+            form.addView(input);
+            ScrollView sv = new ScrollView(this); sv.addView(form);
+            new AlertDialog.Builder(this, R.style.DialogTheme)
+                    .setTitle("📝 " + FridgeSheet.DAY_NAMES[dayIdx] + " notes")
+                    .setView(sv)
+                    .setPositiveButton("SAVE", new DialogInterface.OnClickListener() {
+                        public void onClick(DialogInterface d, int w) {
+                            doWriteDinnerNotes(body, dayIdx,
+                                    input.getText().toString().trim());
+                        }})
+                    .setNeutralButton("CLEAR NOTE", new DialogInterface.OnClickListener() {
+                        public void onClick(DialogInterface d, int w) {
+                            if (current == null || current.trim().isEmpty()) {
+                                toast("No note on "
+                                        + FridgeSheet.DAY_NAMES[dayIdx]
+                                        + " to clear");
+                                return;
+                            }
+                            doWriteDinnerNotes(body, dayIdx, "");
+                        }})
+                    .setNegativeButton("CANCEL", null).show();
+        } catch (Exception e) {
+            Fetcher.log("dinner notes dialog error: " + e);
+            toast("Couldn't open notes editor: " + e.getMessage());
+        }
+    }
+
+    /** Write notes off-thread, then reload the Fridge list. On failure
+     *  (e.g. pre-v1.6.1 script) the editor reopens with the typed text
+     *  intact, so nothing typed is lost; the Sheet is unchanged. */
+    void doWriteDinnerNotes(final LinearLayout body, final int dayIdx,
+                            final String notes) {
+        final String url = fridgeUrl(), token = fridgeToken();
+        new Thread(new Runnable() { public void run() {
+            try {
+                FridgeSheet.setDinnerNotes(url, token, dayIdx, notes);
+                Fetcher.log("fridge dinnerNotes day=" + FridgeSheet.DAYS[dayIdx]
+                        + " chars=" + notes.length());
+                ui.post(new Runnable() { public void run() {
+                    if (isFinishing()) return;
+                    toast(notes.isEmpty()
+                            ? "✓ " + FridgeSheet.DAY_NAMES[dayIdx] + " note cleared"
+                            : "✓ " + FridgeSheet.DAY_NAMES[dayIdx] + " note saved");
+                    loadFridgeView(body);
+                }});
+            } catch (final Exception e) {
+                Fetcher.log("fridge dinnerNotes error day="
+                        + FridgeSheet.DAYS[dayIdx] + ": " + e.getMessage());
+                ui.post(new Runnable() { public void run() {
+                    if (isFinishing()) return;
+                    toast("Couldn't save note: " + e.getMessage());
+                    dinnerNotesDialog(body, dayIdx, notes);
+                }});
+            }
+        }}).start();
+    }
+
+    void confirmClearWeek(final LinearLayout body) {
+        try {
+            new AlertDialog.Builder(this, R.style.DialogTheme)
+                    .setTitle("Clear the whole week?")
+                    .setMessage("Clear dishes AND notes for all seven "
+                            + "days (Mon–Sun)? This removes them from the "
+                            + "shared Sheet itself — the fridge and Kelly "
+                            + "will see the week empty. The shopping list "
+                            + "is not touched.")
+                    .setPositiveButton("Clear week", new DialogInterface.OnClickListener() {
+                        public void onClick(DialogInterface d, int w) {
+                            clearDinnerWeek(body);
+                        }})
+                    .setNegativeButton("Keep them", null).show();
+        } catch (Exception e) {
+            Fetcher.log("fridge clear week confirm error: " + e);
+            toast("Couldn't open clear-week confirmation: " + e.getMessage());
+        }
+    }
+
+    void clearDinnerWeek(final LinearLayout body) {
+        final String url = fridgeUrl(), token = fridgeToken();
+        new Thread(new Runnable() { public void run() {
+            try {
+                FridgeSheet.clearDinnerWeek(url, token);
+                Fetcher.log("fridge dinnerClearWeek ok");
+                ui.post(new Runnable() { public void run() {
+                    if (isFinishing()) return;
+                    toast("✓ Week cleared — dishes and notes, all seven days");
+                    loadFridgeView(body);
+                }});
+            } catch (final Exception e) {
+                Fetcher.log("fridge dinnerClearWeek error: " + e.getMessage());
+                ui.post(new Runnable() { public void run() {
+                    if (isFinishing()) return;
+                    toast("Couldn't clear week: " + e.getMessage());
+                    loadFridgeView(body); // unchanged server-side; show it
+                }});
+            }
+        }}).start();
     }
 
     void confirmClearChecked(final LinearLayout body, final int done) {
@@ -2394,6 +2561,31 @@ public class MainActivity extends Activity {
         b.setBackground(g);
         LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(-2, -2);
         lp.setMargins(dp(3), dp(6), dp(3), 0);
+        b.setLayoutParams(lp);
+        return b;
+    }
+
+    /** Compact pill for the Fridge list day rows (v1.6.1): cream page,
+     *  red outline, small-caps red label. filled = red-tinted, used to
+     *  flag a day that already has a note. Default Button min sizes
+     *  are zeroed so the pill hugs its label instead of rendering as
+     *  the old big beige block. */
+    Button pillBtn(String label, boolean filled) {
+        Button b = new Button(this);
+        b.setText(label);
+        b.setAllCaps(false);
+        b.setTypeface(condensed());
+        b.setLetterSpacing(0.08f);
+        b.setTextSize(12);
+        b.setTextColor(filled ? DARKRED : RED);
+        b.setMinWidth(0);
+        b.setMinimumWidth(0);
+        b.setMinHeight(0);
+        b.setMinimumHeight(0);
+        b.setPadding(dp(10), dp(4), dp(10), dp(4));
+        b.setBackground(roundStroke(filled ? 0xFFF6D9D9 : PAGE, 999, RED, 1));
+        LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(-2, -2);
+        lp.setMargins(dp(6), dp(2), 0, dp(2));
         b.setLayoutParams(lp);
         return b;
     }

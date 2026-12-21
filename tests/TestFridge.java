@@ -283,6 +283,82 @@ public class TestFridge {
                         Arrays.asList(new FridgeSheet.DinnerEntry("X", "")))
                 && !FridgeSheet.canLegacyFallback(wire), "");
 
+        // --- dinner notes + clear week (v1.6.1 shared spec) ---
+        // Notes present alongside entries; internal newlines preserved
+        FridgeSheet.Data noted = FridgeSheet.parseData(FridgeSheet.parseResponse(
+                "{\"ok\":true,\"shopping\":[],\"dinner\":["
+                + "{\"day\":\"Mon\",\"menu\":\"Tacos\",\"recipeId\":\"\","
+                + "\"entries\":[{\"name\":\"Tacos\"}],"
+                + "\"notes\":\"  Start rice at 5.\\nSauce on low.  \"},"
+                + "{\"day\":\"Tue\",\"menu\":\"\",\"entries\":[],\"notes\":\"Thaw chicken\"},"
+                + "{\"day\":\"Wed\",\"menu\":\"Soup\",\"entries\":[{\"name\":\"Soup\"}],\"notes\":\"\"},"
+                + "{\"day\":\"Thu\",\"menu\":\"Pizza\",\"entries\":[{\"name\":\"Pizza\"}],\"notes\":null},"
+                + "{\"day\":\"Fri\",\"menu\":\"Leftovers\",\"entries\":[{\"name\":\"Leftovers\"}]}"
+                + "]}", 200));
+        check("notes parsed + trimmed ends",
+                noted.dinnerNotes[0].equals("Start rice at 5.\nSauce on low."),
+                noted.dinnerNotes[0]);
+        check("notes on empty-entries day kept", noted.hasNote(1)
+                && noted.dinnerEntries[1].isEmpty(), noted.dinnerNotes[1]);
+        check("notes empty string = no note", !noted.hasNote(2)
+                && noted.dinnerNotes[2].isEmpty(), "");
+        check("notes JSON null = no note", !noted.hasNote(3)
+                && noted.dinnerNotes[3].isEmpty(), "");
+        check("notes absent (legacy row) = no note", !noted.hasNote(4)
+                && noted.dinnerNotes[4].isEmpty()
+                && noted.dinnerEntries[4].size() == 1, "");
+        check("notes missing day = no note", !noted.hasNote(6)
+                && noted.dinnerNotes[6].isEmpty() && !noted.hasNote(99), "");
+        check("dinnerNotesSet counts noted days", noted.dinnerNotesSet() == 2,
+                "" + noted.dinnerNotesSet());
+        check("legacy data has no notes", legacy.dinnerNotesSet() == 0
+                && multi.dinnerNotesSet() == 0, "");
+        // Object-form notes unwrapped, never raw JSON on screen
+        FridgeSheet.Data objNotes = FridgeSheet.parseData(FridgeSheet.parseResponse(
+                "{\"ok\":true,\"shopping\":[],\"dinner\":[{\"day\":\"Sat\","
+                + "\"menu\":\"\",\"entries\":[],"
+                + "\"notes\":{\"text\":\"Grill at 6\"}}]}", 200));
+        check("notes object form unwrapped",
+                objNotes.dinnerNotes[5].equals("Grill at 6"),
+                objNotes.dinnerNotes[5]);
+
+        // dinnerNotes URL building / encoding (GET, token, like others)
+        String[][] np = FridgeSheet.dinnerNotesParams(0,
+                "Start rice & beans at 5 + sauce\non low — ½ tsp salt");
+        check("dinnerNotes params", np[0][0].equals("day") && np[0][1].equals("Mon")
+                && np[1][0].equals("notes"), "");
+        String nu = FridgeSheet.buildUrl(base, "t", "dinnerNotes", np);
+        check("dinnerNotes url action+day",
+                nu.contains("&action=dinnerNotes&day=Mon&notes="), nu);
+        check("dinnerNotes url encoded",
+                nu.contains("rice+%26+beans") && nu.contains("%2B+sauce")
+                && nu.contains("%0Aon+low") && nu.contains("%C2%BD+tsp")
+                && !nu.contains("rice & beans"), nu);
+        String clearNote = FridgeSheet.buildUrl(base, "t", "dinnerNotes",
+                FridgeSheet.dinnerNotesParams(6, ""));
+        check("dinnerNotes empty clears D only (notes= present)",
+                clearNote.endsWith("&action=dinnerNotes&day=Sun&notes="), clearNote);
+        check("dinnerNotes null notes -> empty",
+                FridgeSheet.dinnerNotesParams(2, null)[1][1].isEmpty()
+                && FridgeSheet.dinnerNotesParams(2, "  x  ")[1][1].equals("x"), "");
+
+        // clear week URL: no params, all-days action
+        String cw = FridgeSheet.buildUrl(base, "t", "dinnerClearWeek", null);
+        check("dinnerClearWeek url", cw.equals(base + "?token=t&action=dinnerClearWeek"), cw);
+
+        // Old-script detection -> redeploy message, nothing changed
+        check("unknown action detected", FridgeSheet.isUnknownAction(
+                new FridgeSheet.FridgeException("Unknown action: dinnerNotes"))
+                && FridgeSheet.isUnknownAction(new FridgeSheet.FridgeException(
+                        "Got a web page instead of data (HTTP 200)"))
+                && !FridgeSheet.isUnknownAction(
+                        new FridgeSheet.FridgeException("Bad token"))
+                && !FridgeSheet.isUnknownAction(null), "");
+        String redeploy = FridgeSheet.redeployException("Dinner notes").getMessage();
+        check("redeploy message clear", redeploy.contains("new Fridge Sheet script")
+                && redeploy.contains("NEW VERSION")
+                && redeploy.contains("Nothing was changed"), redeploy);
+
         System.out.println(pass + " passed, " + fail + " failed");
         if (fail > 0) System.exit(1);
     }

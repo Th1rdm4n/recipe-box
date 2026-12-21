@@ -21,15 +21,24 @@ import java.util.zip.GZIPInputStream;
  * answered with JSON after a 302 redirect:
  *   ?token=T&action=get                    -> {ok, shopping:[{row,item,done,by}],
  *                                              dinner:[{day,menu,recipeId,
- *                                              entries:[{name,recipeId?}]}]}
+ *                                              entries:[{name,recipeId?}],
+ *                                              notes}]}
  *   action=dinnerEntries (POST form)       -> {ok, day, menu, recipeId,
  *                                              entries:[...]}  (v1.6.0)
+ *   ?token=T&action=dinnerNotes&day=Mon&notes=X -> {ok, day, notes} (v1.6.1)
+ *   ?token=T&action=dinnerClearWeek        -> clears entries+notes, all
+ *                                              7 days (v1.6.1)
  * Dinner day = list of entries {name, recipeId?} (v1.6.0 shared spec):
  * Sheet column B menu = names joined " + ", column C = JSON array of
- * entries (authoritative when present). get's recipeId = first linked
+ * entries (authoritative when present), column D = per-day notes
+ * (v1.6.1, cooking instructions). get's recipeId = first linked
  * entry, for old clients. Old dinner/dinnerSet single writes still
  * work server-side; dinnerEntries is POST form like recipeUpsert so a
- * long entry list never risks GET URL length.
+ * long entry list never risks GET URL length. Entry writes never touch
+ * notes; dinnerNotes (empty notes clears column D only) never touches
+ * entries; only dinnerClearWeek clears both, for all seven days.
+ * Days are persistent Mon..Sun slots: no date/week key anywhere, and
+ * nothing auto-clears — a menu stays until replaced or cleared.
  *   ?token=T&action=add&item=X&by=Y        -> {ok, row, item}
  *   ?token=T&action=dinnerSet&day=Mon&menu=X&recipeId=<uuid or "">
  *                                          -> {ok, day, menu, recipeId}
@@ -91,12 +100,28 @@ public class FridgeSheet {
          *  menu text is their names joined " + ". */
         @SuppressWarnings("unchecked")
         public final List<DinnerEntry>[] dinnerEntries = new List[7];
+        /** v1.6.1: per-day cooking notes (Sheet column D), Mon..Sun,
+         *  "" = no note. Independent of entries: clearing a day's
+         *  dishes leaves its note, and vice versa. */
+        public final String[] dinnerNotes = new String[7];
 
         Data() {
             for (int i = 0; i < 7; i++) {
-                dinner[i] = ""; dinnerRecipeIds[i] = "";
+                dinner[i] = ""; dinnerRecipeIds[i] = ""; dinnerNotes[i] = "";
                 dinnerEntries[i] = new ArrayList<DinnerEntry>();
             }
+        }
+
+        public boolean hasNote(int dayIdx) {
+            return dayIdx >= 0 && dayIdx < 7
+                    && dinnerNotes[dayIdx] != null
+                    && !dinnerNotes[dayIdx].trim().isEmpty();
+        }
+
+        public int dinnerNotesSet() {
+            int n = 0;
+            for (int i = 0; i < 7; i++) if (hasNote(i)) n++;
+            return n;
         }
 
         /** Titles of unchecked shopping items — the dedupe set. */
@@ -261,6 +286,7 @@ public class FridgeSheet {
                                 entries.add(new DinnerEntry(menu, recipeId));
                         }
                         d.dinnerEntries[k] = entries;
+                        d.dinnerNotes[k] = parseNotesField(o);
                         d.dinner[k] = entries.isEmpty() ? ""
                                 : (!menu.isEmpty() ? menu : menuText(entries));
                         d.dinnerRecipeIds[k] = firstRecipeId(entries);
@@ -413,6 +439,53 @@ public class FridgeSheet {
         return entries == null || copyEntries(entries).size() <= 1;
     }
 
+    // ---------- dinner notes + clear week (v1.6.1, pure / desktop-tested) ----------
+
+    /** Notes field from a get-response day object (Sheet column D).
+     *  Absent (legacy script/row) or JSON null -> "". A plain string is
+     *  trimmed at the ends only — internal line breaks are cooking
+     *  instructions and stay. An object form ({text|value|note}) is
+     *  unwrapped rather than printed as raw JSON; anything else -> "". */
+    public static String parseNotesField(JSONObject dayObj) {
+        if (dayObj == null || !dayObj.has("notes")
+                || dayObj.isNull("notes")) return "";
+        Object v = dayObj.opt("notes");
+        if (v instanceof String) return ((String) v).trim();
+        if (v instanceof JSONObject) {
+            JSONObject o = (JSONObject) v;
+            String t = o.optString("text", "");
+            if (t.trim().isEmpty()) t = o.optString("value", "");
+            if (t.trim().isEmpty()) t = o.optString("note", "");
+            return t.trim();
+        }
+        if (v instanceof Number || v instanceof Boolean)
+            return String.valueOf(v).trim();
+        return "";
+    }
+
+    /** dinnerNotes write params: empty notes clears column D only. */
+    public static String[][] dinnerNotesParams(int dayIdx, String notes) {
+        return new String[][]{{"day", DAYS[dayIdx]},
+                {"notes", notes == null ? "" : notes.trim()}};
+    }
+
+    /** True when the deployed script predates an action (its answer is
+     *  "Unknown action", or a sign-in page instead of JSON). */
+    public static boolean isUnknownAction(Exception e) {
+        String m = (e == null || e.getMessage() == null) ? "" : e.getMessage();
+        return m.contains("Unknown action")
+                || m.contains("web page instead of data");
+    }
+
+    /** Redeploy instruction for a pre-v1.6.1 script. Nothing was written
+     *  server-side when this is thrown, so no menu/note data is lost. */
+    public static FridgeException redeployException(String feature) {
+        return new FridgeException(feature + " needs the new Fridge Sheet "
+                + "script. Paste the new Code.gs in Apps Script and redeploy "
+                + "as a NEW VERSION (same /exec URL, same token), then try "
+                + "again. Nothing was changed.");
+    }
+
     // ---------- network (blocking; off the UI thread) ----------
 
     public static Data getData(String base, String token) throws Exception {
@@ -470,6 +543,41 @@ public class FridgeSheet {
                     + DAYS[dayIdx] + " entries=" + clean.size());
             setDinner(base, token, dayIdx, menuText(clean),
                     firstRecipeId(clean));
+        }
+    }
+
+    /**
+     * Write one day's cooking notes (v1.6.1, GET like the other simple
+     * actions). Empty notes clears Sheet column D only — entries are
+     * never touched. A pre-v1.6.1 deployment answers "Unknown action";
+     * that becomes the redeploy instruction and nothing was changed.
+     * Note text is never logged (length only, by the caller).
+     */
+    public static void setDinnerNotes(String base, String token, int dayIdx,
+                                      String notes) throws Exception {
+        try {
+            call(base, token, "dinnerNotes", dinnerNotesParams(dayIdx, notes));
+        } catch (Exception e) {
+            if (isUnknownAction(e))
+                throw redeployException("Dinner notes");
+            throw e;
+        }
+    }
+
+    /**
+     * Clear the whole week (v1.6.1): entries AND notes for all seven
+     * Mon..Sun slots, server-side in one action. This is the only
+     * notes-clearing path besides the per-day notes dialog, and the
+     * only week-wide clear — there is no automatic weekly rollover.
+     * Old deployment -> redeploy instruction, nothing changed.
+     */
+    public static void clearDinnerWeek(String base, String token) throws Exception {
+        try {
+            call(base, token, "dinnerClearWeek", null);
+        } catch (Exception e) {
+            if (isUnknownAction(e))
+                throw redeployException("Clear week");
+            throw e;
         }
     }
 
@@ -669,7 +777,7 @@ public class FridgeSheet {
             boolean sendBody = post;
             for (int hop = 0; hop < 6; hop++) {
                 c = (HttpURLConnection) new URL(current).openConnection();
-                c.setRequestProperty("User-Agent", "RecipeBox/1.6.0 (Android)");
+                c.setRequestProperty("User-Agent", "RecipeBox/1.6.1 (Android)");
                 c.setRequestProperty("Accept", "application/json");
                 c.setRequestProperty("Accept-Encoding", "gzip");
                 c.setConnectTimeout(12000);
