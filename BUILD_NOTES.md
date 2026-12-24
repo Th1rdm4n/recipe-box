@@ -581,3 +581,20 @@ over the first content line, content scrolling under the title.
 - Tests: 333/333 desktop unchanged. Backup:
   Recipe-Box-v1.8.0-code17-backup.apk. No emulator — visual check is
   Matthew's: open Settings, scroll; title stays put, nothing under it.
+
+## v1.8.2 (Dec 23 2026) — keep-awake toggle on recipe cards
+Matthew's Dec 23 7:57 PM screenshot ask: small icon to keep the
+screen on, right side across from Library, card pages only.
+- Sun toggle top-right of card header (library keeps gear instead).
+  Tap on: FLAG_KEEP_SCREEN_ON, filled-cream sun, toast "Screen will
+  stay on". Tap off / back to Library: flag cleared, outline sun,
+  toast "Screen can sleep again". Persists across card rebuilds
+  (scaler/favorite/cooked) via keepAwake field + applyKeepAwake()
+  re-assert in showDetail; showLibrary resets it. No wake-lock
+  permission needed for the window flag.
+- Nothing else changed; delete-only-by-addee/shared favorites
+  untouched. Tests 333/333 desktop. Backup:
+  Recipe-Box-v1.8.1-code18-backup.apk.
+- NOT device-tested: Matthew's tap test — open a card, tap sun
+  (fills cream), screen stays on past timeout; tap again / Library,
+  normal sleep resumes; library has no sun.

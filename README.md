@@ -43,6 +43,10 @@ every tappable surface, cookbook-styled dialogs, AA-contrast text.
   picks — including picking none — are never overwritten. Categories
   sync with the shared cookbook and ride in backups; old backups
   without them auto-tag on restore.
+- **Keep screen on (v1.8.2)** — a ☀ toggle at the top-right of a
+  recipe card (across from ‹ Library; card pages only, never the
+  library) keeps the screen awake while cooking. Filled cream =
+  on; tap again or go back to the library and normal sleep resumes.
 - **Fridge Hub button** — the header's filled **⌂ FRIDGE HUB** button
   (library and recipe card) launches the companion
   [Fridge Hub](https://github.com/Th1rdm4n/fridge-hub) app, so a fridge

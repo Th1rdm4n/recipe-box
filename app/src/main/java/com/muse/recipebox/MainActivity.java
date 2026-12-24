@@ -32,6 +32,7 @@ import android.text.style.StyleSpan;
 import android.view.Gravity;
 import android.view.View;
 import android.view.ViewGroup;
+import android.view.WindowManager;
 import android.view.inputmethod.EditorInfo;
 import android.widget.Button;
 import android.widget.EditText;
@@ -107,6 +108,7 @@ public class MainActivity extends Activity {
     String categoryFilter = Categories.ALL; // v1.6.0 library browse
     ScrollView detailSv; String detailId = null; // scroll preservation
     String openId = null;
+    boolean keepAwake = false; // v1.8.2 card-page screen-on toggle
     double scaleFactor = 1.0;
     // Shared sync (v1.5.0)
     public static final String EXTRA_RECIPE_ID = "recipe_id";
@@ -251,6 +253,10 @@ public class MainActivity extends Activity {
     // ---------- Library ----------
     void showLibrary() {
         openId = null;
+        // Keep-awake is a card-page cooking aid only: leaving the card
+        // releases it, so the library/menu sleeps normally.
+        keepAwake = false;
+        applyKeepAwake();
         detailSv = null; detailId = null;
         LinearLayout root = col();
         root.setBackgroundColor(CREAM);
@@ -488,6 +494,8 @@ public class MainActivity extends Activity {
     void showDetail(String id) {
         final Recipe r = store.byId(id);
         if (r == null) { showLibrary(); return; }
+        openId = id;
+        applyKeepAwake(); // re-assert after card rebuilds
         // Rebuilding the same card (scaler, favorite, category edit)
         // must not lose the cook's place; a different card starts top.
         final int restoreScrollY = (detailSv != null && id.equals(detailId))
@@ -1815,6 +1823,31 @@ public class MainActivity extends Activity {
         } catch (Exception e) { return String.valueOf(s.hashCode()); }
     }
 
+    // ---------- keep-awake (v1.8.2) ----------
+    // FLAG_KEEP_SCREEN_ON while toggled on a recipe card; released on
+    // toggle-off and whenever the library shows. No wake-lock
+    // permission needed for the window flag.
+    void applyKeepAwake() {
+        if (keepAwake && openId != null)
+            getWindow().addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
+        else
+            getWindow().clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
+    }
+
+    void styleKeepAwake(Button sun) {
+        if (keepAwake) {
+            sun.setTextColor(DARKRED);
+            sun.setBackground(stateBg(roundStroke(CREAM, 8, CREAMGOLD, 1),
+                    roundStroke(CREAMGOLD, 8, CREAMGOLD, 1)));
+            sun.setContentDescription("Screen stays on — tap to allow sleep");
+        } else {
+            sun.setTextColor(CREAMGOLD);
+            sun.setBackground(stateBg(roundStroke(0x00000000, 8, CREAMGOLD, 1),
+                    roundStroke(0x33FFFFFF, 8, CREAMGOLD, 1)));
+            sun.setContentDescription("Keep screen on while cooking");
+        }
+    }
+
     // ---------- ui helpers ----------
     LinearLayout header(String title, boolean library) {
         // Red cookbook-cover band: white script title + letterspaced
@@ -1868,6 +1901,25 @@ public class MainActivity extends Activity {
             gear.setLayoutParams(glp);
             gear.setOnClickListener(new View.OnClickListener() { public void onClick(View v) { settingsDialog(); }});
             top.addView(gear);
+        } else {
+            // v1.8.2: keep-awake toggle, card pages ONLY (Matthew:
+            // "right side across from LIBRARY... Only on the actual
+            // recipe card pages, not the main menu"). Sun icon;
+            // filled cream = screen stays on, outline = normal sleep.
+            final Button sun = headerBtn("\u2600");
+            sun.setTextSize(21);
+            sun.setMinWidth(dp(44));
+            LinearLayout.LayoutParams slp = new LinearLayout.LayoutParams(-2, -2);
+            slp.setMargins(dp(10), 0, 0, 0);
+            sun.setLayoutParams(slp);
+            styleKeepAwake(sun);
+            sun.setOnClickListener(new View.OnClickListener() { public void onClick(View v) {
+                keepAwake = !keepAwake;
+                applyKeepAwake();
+                styleKeepAwake(sun);
+                toast(keepAwake ? "Screen will stay on" : "Screen can sleep again");
+            }});
+            top.addView(sun);
         }
         h.addView(top);
         LinearLayout actions = row();
